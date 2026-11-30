@@ -160,6 +160,10 @@ final class PreparedInputResponderView: ReadOnlyDocumentView,
         return window.isKeyWindow && window.firstResponder === self
     }
 
+    override var emphasizesSelectedLineNumbers: Bool {
+        super.emphasizesSelectedLineNumbers && ownsKeyFocus
+    }
+
     override var selectedLineHighlightOpacity: CGFloat {
         ownsKeyFocus ? 1 : 0.5
     }

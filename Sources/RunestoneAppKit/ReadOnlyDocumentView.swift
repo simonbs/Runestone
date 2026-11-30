@@ -1669,6 +1669,7 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
     }
 
     var shouldHighlightSelectedLine: Bool { displayConfiguration.showsSelectedLines }
+    var emphasizesSelectedLineNumbers: Bool { shouldHighlightSelectedLine }
 
     /// Read-only previews remain emphasized; editable presentations dim when unfocused.
     var selectedLineHighlightOpacity: CGFloat { 1 }
@@ -2073,7 +2074,7 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
     }
 
     func gutterForegroundColor(for line: DocumentLineNode) -> NSColor {
-        isSelected(line) && shouldHighlightSelectedLine
+        isSelected(line) && emphasizesSelectedLineNumbers
             ? displayConfiguration.selectedLineNumberColor : displayConfiguration.lineNumberColor
     }
 
