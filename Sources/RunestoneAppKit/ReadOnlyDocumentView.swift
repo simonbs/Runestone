@@ -1661,6 +1661,12 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
             NSRange(location: line.location, length: line.data.totalLength)).length > 0
     }
 
+    /// The gutter is a separate view and must redraw alongside the text when focus changes.
+    func invalidateSelectedLinePresentation() {
+        gutterView?.needsDisplay = true
+        needsDisplay = true
+    }
+
     /// Read-only presentations can mark a line without input focus. Editable
     /// subclasses additionally require ownership of the key-window responder.
     var shouldHighlightSelectedLine: Bool { displayConfiguration.showsSelectedLines }

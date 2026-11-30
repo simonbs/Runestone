@@ -270,7 +270,7 @@ final class PreparedInputResponderView: ReadOnlyDocumentView,
     override func becomeFirstResponder() -> Bool {
         guard acceptsFirstResponder, super.becomeFirstResponder() else { return false }
         scheduleFocusCheck()
-        needsDisplay = true
+        invalidateSelectedLinePresentation()
         return true
     }
 
@@ -278,7 +278,7 @@ final class PreparedInputResponderView: ReadOnlyDocumentView,
         suppressFocus()
         let accepted = super.resignFirstResponder()
         if !accepted { scheduleFocusCheck() }
-        needsDisplay = true
+        invalidateSelectedLinePresentation()
         return accepted
     }
 
@@ -334,7 +334,7 @@ final class PreparedInputResponderView: ReadOnlyDocumentView,
         guard let window = window, !isRetired else { suppressFocus(); return }
         keyObservers.append(NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification,
                                                                      object: window, queue: .main) { [weak self] _ in
-            self?.needsDisplay = true
+            self?.invalidateSelectedLinePresentation()
             self?.scheduleFocusCheck()
         })
         keyObservers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification,
@@ -350,7 +350,7 @@ final class PreparedInputResponderView: ReadOnlyDocumentView,
         verticalPreference = nil
         PreparedInputCommandInterpreter.resetSelectionExtension(in: self)
         revokeFocusEligibility()
-        needsDisplay = true
+        invalidateSelectedLinePresentation()
     }
 
     private func scheduleFocusCheck() {
@@ -364,7 +364,7 @@ final class PreparedInputResponderView: ReadOnlyDocumentView,
                 connection.suspendForFocusLoss()
                 return
             }
-            self.needsDisplay = true
+            self.invalidateSelectedLinePresentation()
         }
     }
 
