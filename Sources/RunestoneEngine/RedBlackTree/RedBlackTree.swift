@@ -47,9 +47,9 @@ public final class RedBlackTree<NodeID: RedBlackTreeNodeID, NodeValue: RedBlackT
     }
 
     public func node<T: Comparable & AdditiveArithmetic>(containingLocation location: T,
-                                                  minimumValue: T,
-                                                  valueKeyPath: KeyPath<Node, T>,
-                                                  totalValueKeyPath: KeyPath<Node, T>) -> Node? {
+                                                         minimumValue: T,
+                                                         valueKeyPath: KeyPath<Node, T>,
+                                                         totalValueKeyPath: KeyPath<Node, T>) -> Node? {
         if location == root[keyPath: totalValueKeyPath] {
             return root.rightMost
         } else {
@@ -118,11 +118,8 @@ public final class RedBlackTree<NodeID: RedBlackTreeNodeID, NodeValue: RedBlackT
         }
     }
 
-    func location(of node: Node) -> NodeValue {
-        offset(of: node, valueKeyPath: \.value, totalValueKeyPath: \.nodeTotalValue, minimumValue: minimumValue)
-    }
-
-    public func offset<T: AdditiveArithmetic>(of node: Node, valueKeyPath: KeyPath<Node, T>, totalValueKeyPath: KeyPath<Node, T>, minimumValue: T) -> T {
+    public func offset<T: AdditiveArithmetic>(of node: Node, valueKeyPath: KeyPath<Node, T>,
+                                              totalValueKeyPath: KeyPath<Node, T>, minimumValue: T) -> T {
         var location = node.left?[keyPath: totalValueKeyPath] ?? minimumValue
         var workingNode = node
         while let parentNode = workingNode.parent {
@@ -553,5 +550,25 @@ extension RedBlackTree where NodeData == Void {
     @discardableResult
     func insertNode(value: NodeValue, after existingNode: Node) -> Node {
         insertNode(value: value, data: (), after: existingNode)
+    }
+}
+
+extension RedBlackTree {
+    func location(of node: Node) -> NodeValue {
+        // This is the hot UTF-16 lookup during viewport layout. Read the stored
+        // values directly rather than constructing and projecting generic key paths
+        // for every node in every lookup.
+        var location = node.left?.nodeTotalValue ?? minimumValue
+        var workingNode = node
+        while let parentNode = workingNode.parent {
+            if workingNode === parentNode.right {
+                if let leftNode = parentNode.left {
+                    location += leftNode.nodeTotalValue
+                }
+                location += parentNode.value
+            }
+            workingNode = parentNode
+        }
+        return location
     }
 }

@@ -1,11 +1,21 @@
 import Foundation
-import XCTest
 @testable import RunestoneEngine
+import XCTest
 
 final class RedBlackTreeTests: XCTestCase {
     private struct NodeID: RedBlackTreeNodeID {
         let id = UUID()
         init() {}
+    }
+
+    func testLocationsPreserveMinimumValueWithMissingSubtrees() {
+        let tree = RedBlackTree<NodeID, Int, Int>(minimumValue: 2, rootValue: 10, rootData: 0)
+        let root = tree.root!
+        let right = tree.insertNode(value: 5, data: 1, after: root)
+        XCTAssertEqual(root.location, 2)
+        XCTAssertEqual(right.location, 12)
+        XCTAssertEqual(right.location, tree.offset(of: right, valueKeyPath: \.value,
+                                                   totalValueKeyPath: \.nodeTotalValue, minimumValue: 2))
     }
 
     func testMutationsPreserveOrderLocationsAndNodeIdentity() {
