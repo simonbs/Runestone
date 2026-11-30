@@ -41,7 +41,6 @@ final class SyntaxFoldingTransitionView: NSView {
     private let collapsing: Bool
     private let chevronCenter: CGPoint
     private let chevronColor: NSColor
-    private let gutterColor: NSColor
     private let backgroundColor: NSColor
     private var animation: Timer?
     private var animationStartedAt: CFTimeInterval = 0
@@ -52,7 +51,7 @@ final class SyntaxFoldingTransitionView: NSView {
 
     init(viewport: CGRect, before: NSImage, after: NSImage, bodyTop: CGFloat,
          oldTailTop: CGFloat, newTailTop: CGFloat, collapsing: Bool,
-         chevronCenter: CGPoint, chevronColor: NSColor, gutterColor: NSColor,
+         chevronCenter: CGPoint, chevronColor: NSColor,
          backgroundColor: NSColor, layoutRevision: UUID) {
         self.before = before
         self.after = after
@@ -62,7 +61,6 @@ final class SyntaxFoldingTransitionView: NSView {
         self.collapsing = collapsing
         self.chevronCenter = CGPoint(x: chevronCenter.x, y: chevronCenter.y - viewport.minY)
         self.chevronColor = chevronColor
-        self.gutterColor = gutterColor
         self.backgroundColor = backgroundColor
         self.layoutRevision = layoutRevision
         super.init(frame: viewport)
@@ -117,9 +115,7 @@ final class SyntaxFoldingTransitionView: NSView {
         let sourceTop = collapsing ? newTailTop : oldTailTop
         draw(collapsing ? after : before, fromTop: sourceTop, to: bounds.height,
              offset: tailTop - sourceTop)
-        // Replace the captured glyph with a continuously rotating SF Symbol.
-        gutterColor.setFill()
-        CGRect(x: chevronCenter.x - 10, y: chevronCenter.y - 10, width: 20, height: 20).fill()
+        // Snapshots omit this glyph so its rotation preserves the captured row background.
         if let context = NSGraphicsContext.current?.cgContext {
             let rotation = (collapsing ? 1 - eased(elapsed / 0.24) : eased(elapsed / 0.24)) * .pi / 2
             SyntaxFoldIndicator.draw(at: chevronCenter, collapsed: collapsing, color: chevronColor,

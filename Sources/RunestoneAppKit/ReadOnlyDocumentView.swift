@@ -861,7 +861,7 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
         let oldTailTop = following?.yPosition ?? manager.contentHeight
         let shouldAnimate = animated && window?.isVisible == true && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             && !isLiveScrolling && bodyTop > viewport.minY && bodyTop < viewport.maxY
-        let before = shouldAnimate ? foldingSnapshot(in: viewport) : nil
+        let before = shouldAnimate ? foldingSnapshot(in: viewport, excludingIndicatorAt: row) : nil
         if collapsedSyntaxFoldHeaders.contains(row) {
             collapsedSyntaxFoldHeaders.remove(row)
         } else {
@@ -881,20 +881,14 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
         applyCollapsedSyntaxFolds()
         let newTailTop = following?.yPosition ?? manager.contentHeight
         if let before, enclosingScrollView?.contentView.bounds == viewport,
-           let after = foldingSnapshot(in: viewport) {
+           let after = foldingSnapshot(in: viewport, excludingIndicatorAt: row) {
             let height = visibleLayout?.lines.first(where: { $0.line.index == row }).flatMap(firstFragmentHeight(in:))
                 ?? header.data.lineHeight
-            let selected = isSelected(header) && shouldHighlightSelectedLine
-            let gutterColor = selected
-                ? (displayConfiguration.showsLineNumbers ? displayConfiguration.selectedGutterBackgroundColor : nil)
-                    ?? displayConfiguration.selectedLineBackgroundColor
-                : displayConfiguration.gutterBackgroundColor
             let transition = SyntaxFoldingTransitionView(
                 viewport: viewport, before: before, after: after, bodyTop: bodyTop,
                 oldTailTop: oldTailTop, newTailTop: newTailTop, collapsing: collapsing,
                 chevronCenter: CGPoint(x: gutterWidth - foldingGutterWidth / 2, y: header.yPosition + height / 2),
                 chevronColor: gutterForegroundColor(for: header),
-                gutterColor: selected ? selectedLineHighlightColor(gutterColor) : gutterColor,
                 backgroundColor: enclosingScrollView?.backgroundColor ?? .textBackgroundColor,
                 layoutRevision: inputLayoutRevision)
             foldingTransition = transition
@@ -913,8 +907,13 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
         return true
     }
 
-    private func foldingSnapshot(in viewport: CGRect) -> NSImage? {
+    private var snapshotOmittedFoldIndicatorRow: Int?
+
+    private func foldingSnapshot(in viewport: CGRect, excludingIndicatorAt row: Int) -> NSImage? {
         guard !viewport.isEmpty, let bitmap = bitmapImageRepForCachingDisplay(in: viewport) else { return nil }
+        let previous = snapshotOmittedFoldIndicatorRow
+        snapshotOmittedFoldIndicatorRow = row
+        defer { snapshotOmittedFoldIndicatorRow = previous }
         cacheDisplay(in: viewport, to: bitmap)
         let image = NSImage(size: viewport.size)
         image.addRepresentation(bitmap)
@@ -2079,6 +2078,9 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
     }
 
     private func drawFoldIndicator(row: Int, y: CGFloat, height: CGFloat, in context: CGContext) {
+        guard row != snapshotOmittedFoldIndicatorRow else {
+            return
+        }
         let center = CGPoint(x: gutterWidth - foldingGutterWidth / 2, y: y + height / 2)
         SyntaxFoldIndicator.draw(at: center, collapsed: collapsedSyntaxFoldHeaders.contains(row),
                                  color: gutterForegroundColor(for: manager.line(atRow: row)), in: context)
