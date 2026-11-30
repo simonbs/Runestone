@@ -201,7 +201,7 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
             if !displayConfiguration.isCodeFoldingEnabled {
                 availableSyntaxFolds.removeAll()
                 collapsedSyntaxFoldHeaders.removeAll()
-            } else {
+            } else if oldValue.isCodeFoldingEnabled != displayConfiguration.isCodeFoldingEnabled {
                 applyCollapsedSyntaxFolds()
                 requestSyntaxFoldsIfNeeded()
             }
