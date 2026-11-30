@@ -60,6 +60,7 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
     private var syntaxParsedRevision: UUID?
     private var syntaxCaptureRevision: UUID?
     private var syntaxCaptureRange: NSRange?
+    private var pendingSyntaxCaptureRange: NSRange?
     private var syntaxRequestToken = UUID()
     private var syntaxFoldRequestToken = UUID()
     private var availableSyntaxFolds: [Int: ClosedRange<Int>] = [:]
@@ -1868,6 +1869,7 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
         let revision = contentRevision
         let text = snapshot.string
         syntaxParsedRevision = nil
+        pendingSyntaxCaptureRange = nil
         syntaxRequestToken = UUID()
         highlighter.update(text) { [weak self, weak highlighter] result in
             DispatchQueue.main.async {
@@ -1897,15 +1899,19 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
         let range = NSRange(location: start, length: max(0, end - start))
         if syntaxCaptureRevision == contentRevision, let existing = syntaxCaptureRange,
            range.location >= existing.location, NSMaxRange(range) <= NSMaxRange(existing) { return }
+        if let pending = pendingSyntaxCaptureRange,
+           range.location >= pending.location, NSMaxRange(range) <= NSMaxRange(pending) { return }
         let revision = contentRevision
         let token = UUID()
         syntaxRequestToken = token
+        pendingSyntaxCaptureRange = range
         highlighter.captures(in: range) { [weak self, weak highlighter] result in
             DispatchQueue.main.async {
                 guard let self, let highlighter,
                       self.syntaxConfiguration?.highlighter === highlighter,
                       self.contentRevision == revision, self.syntaxParsedRevision == revision,
                       self.syntaxRequestToken == token else { return }
+                self.pendingSyntaxCaptureRange = nil
                 // A query already in flight may finish after folding has started.
                 // Leave its range uncached so the completion viewport update retries it.
                 guard self.foldingMinimumFrameHeight == nil else { return }
@@ -1970,6 +1976,7 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
         syntaxParsedRevision = nil
         syntaxCaptureRevision = nil
         syntaxCaptureRange = nil
+        pendingSyntaxCaptureRange = nil
         syntaxRequestToken = UUID()
         syntaxFoldRequestToken = UUID()
     }
