@@ -160,8 +160,13 @@ final class PreparedInputResponderView: ReadOnlyDocumentView,
         return window.isKeyWindow && window.firstResponder === self
     }
 
-    override var shouldHighlightSelectedLine: Bool {
-        super.shouldHighlightSelectedLine && ownsKeyFocus
+    override var selectedLineHighlightOpacity: CGFloat {
+        ownsKeyFocus ? 1 : 0.5
+    }
+
+    var selectionBackgroundColor: NSColor {
+        ownsKeyFocus ? displayConfiguration.selectionColor ?? .selectedTextBackgroundColor
+            : .unemphasizedSelectedTextBackgroundColor
     }
 
     override func accessibilityTextState() -> AccessibilityTextState? {
@@ -1508,22 +1513,18 @@ final class PreparedInputResponderView: ReadOnlyDocumentView,
     }
 
     override func drawSelectionBackground(_ dirtyRect: NSRect) {
-        guard ownsKeyFocus, !disarmed, !isReadOnly, let connection = inputConnection else { return }
-        connection.performResponderActivity { adapter, isCurrent in
-            guard let selection = adapter.selectionStateForHost(),
-                  selection.range.location != NSNotFound, isCurrent(), ownsKeyFocus,
-                  !adapter.needsInputReset,
-                  let geometry = InputSelectionGeometry.geometry(selection: selection, marked: nil, in: self, fillsLineBackground: true),
-                  isCurrent(), ownsKeyFocus else { return }
-            (displayConfiguration.selectionColor ?? NSColor.selectedTextBackgroundColor).setFill()
-            // Fill once so overlapping bidi segments and line tails keep a
-            // translucent selection color uniform.
-            let path = NSBezierPath()
-            for rect in geometry.selectionRects where rect.intersects(dirtyRect) {
-                path.appendRect(rect)
-            }
-            path.fill()
+        // Presentation remains available after the input connection suspends on blur.
+        guard !isRetired, !disarmed, !isReadOnly, let selection = presentedSelectionState,
+              let geometry = InputSelectionGeometry.geometry(selection: selection, marked: nil, in: self,
+                                                             fillsLineBackground: true) else { return }
+        selectionBackgroundColor.setFill()
+        // Fill once so overlapping bidi segments and line tails keep a
+        // translucent selection color uniform.
+        let path = NSBezierPath()
+        for rect in geometry.selectionRects where rect.intersects(dirtyRect) {
+            path.appendRect(rect)
         }
+        path.fill()
     }
 
     override func draw(_ dirtyRect: NSRect) {

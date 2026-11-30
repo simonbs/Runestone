@@ -893,7 +893,8 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
                 viewport: viewport, before: before, after: after, bodyTop: bodyTop,
                 oldTailTop: oldTailTop, newTailTop: newTailTop, collapsing: collapsing,
                 chevronCenter: CGPoint(x: gutterWidth - foldingGutterWidth / 2, y: header.yPosition + height / 2),
-                chevronColor: gutterForegroundColor(for: header), gutterColor: gutterColor,
+                chevronColor: gutterForegroundColor(for: header),
+                gutterColor: selected ? selectedLineHighlightColor(gutterColor) : gutterColor,
                 backgroundColor: enclosingScrollView?.backgroundColor ?? .textBackgroundColor,
                 layoutRevision: inputLayoutRevision)
             foldingTransition = transition
@@ -1572,7 +1573,7 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
 
     private func drawBackgroundPresentation(_ result: ViewportLayoutCoordinator.Result, in context: CGContext) {
         for rect in selectedLineHighlightRects(in: result) {
-            context.setFillColor(displayConfiguration.selectedLineBackgroundColor.cgColor)
+            context.setFillColor(selectedLineHighlightColor(displayConfiguration.selectedLineBackgroundColor).cgColor)
             context.fill(rect)
         }
         if let column = displayConfiguration.pageGuideColumn, column > 0 {
@@ -1594,7 +1595,7 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
         }
         let selectedGutterColor = displayConfiguration.showsLineNumbers ? displayConfiguration.selectedGutterBackgroundColor : nil
         if let color = selectedGutterColor ?? (horizontalTextPadding > 0 ? displayConfiguration.selectedLineBackgroundColor : nil) {
-            context.setFillColor(color.cgColor)
+            context.setFillColor(selectedLineHighlightColor(color).cgColor)
             for rect in selectedLineHighlightRects(in: result) {
                 context.fill(CGRect(x: 0, y: rect.minY, width: gutter, height: rect.height))
             }
@@ -1667,9 +1668,14 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
         needsDisplay = true
     }
 
-    /// Read-only presentations can mark a line without input focus. Editable
-    /// subclasses additionally require ownership of the key-window responder.
     var shouldHighlightSelectedLine: Bool { displayConfiguration.showsSelectedLines }
+
+    /// Read-only previews remain emphasized; editable presentations dim when unfocused.
+    var selectedLineHighlightOpacity: CGFloat { 1 }
+
+    func selectedLineHighlightColor(_ color: NSColor) -> NSColor {
+        color.withAlphaComponent(color.alphaComponent * selectedLineHighlightOpacity)
+    }
 
     func selectedLineHighlightRects(in result: ViewportLayoutCoordinator.Result) -> [CGRect] {
         guard shouldHighlightSelectedLine, displaySelection.range.length == 0 else { return [] }
