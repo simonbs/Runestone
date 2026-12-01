@@ -25,7 +25,9 @@ final class ObscuredContentGeometryTests: XCTestCase {
             item.placements.contains { $0.frame.maxY > visible.maxY && $0.frame.maxY <= scroll.contentView.bounds.maxY }
         })
         let range = NSRange(location: line.line.location, length: 1)
-        XCTAssertFalse(view.textFinderRects(for: range).isEmpty)
+        let rects = view.textFinderRects(for: range)
+        XCTAssertFalse(rects.isEmpty)
+        XCTAssertTrue(rects.allSatisfy { $0.maxY <= visible.maxY })
         XCTAssertNil(AccessibilityTextGeometry.frame(for: range, in: view))
         let target = InputCaretTarget(location: range.location, affinity: nil)
         XCTAssertNotNil(view.verticalMovementReveal(for: target, from: scroll.contentView.bounds))
@@ -45,6 +47,33 @@ final class ObscuredContentGeometryTests: XCTestCase {
         scroll.contentInsets.bottom = 0
         view.updateViewport()
         XCTAssertEqual(view.frame.height, scroll.contentView.bounds.height - scroll.contentInsets.top, accuracy: 0.01)
+    }
+
+    func testNativeFindBarInsetsRevealFirstAndLastMatches() throws {
+        let text = "first\n" + String(repeating: "line\n", count: 60) + "last"
+        let (_, scroll, view) = makeView(text)
+        scroll.findBarView = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
+        scroll.isFindBarVisible = true
+        for position in [NSScrollView.FindBarPosition.aboveContent, .belowContent] {
+            scroll.findBarPosition = position
+            scroll.tile()
+            view.updateViewport()
+            let insets = scroll.contentView.contentInsets
+            XCTAssertGreaterThan(insets.top + insets.bottom, scroll.contentInsets.top + scroll.contentInsets.bottom)
+            for match in ["first", "last"] {
+                let range = (text as NSString).range(of: match)
+                view.scrollTextFinderRangeToVisible(range)
+                view.updateViewport()
+                let rect = try XCTUnwrap(view.textFinderRects(for: range).first)
+                let clip = scroll.contentView.bounds
+                XCTAssertGreaterThanOrEqual(rect.minY, clip.minY + insets.top - 0.01)
+                XCTAssertLessThanOrEqual(rect.maxY, clip.maxY - insets.bottom + 0.01)
+            }
+        }
+        scroll.isFindBarVisible = false
+        scroll.tile()
+        XCTAssertEqual(scroll.contentView.contentInsets.top, scroll.contentInsets.top)
+        XCTAssertEqual(scroll.contentView.contentInsets.bottom, scroll.contentInsets.bottom)
     }
 
     private func makeView(_ text: String) -> (NSWindow, NSScrollView, ReadOnlyDocumentView) {

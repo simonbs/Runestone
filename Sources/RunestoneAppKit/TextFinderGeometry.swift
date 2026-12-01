@@ -39,7 +39,7 @@ extension ReadOnlyDocumentView {
               let layout = visibleLayout, layout.isComplete, layout.viewport == clip.bounds else { return nil }
         let textViewport = NSRect(x: layout.viewport.minX + gutterWidth, y: layout.viewport.minY,
                                   width: max(0, layout.viewport.width - gutterWidth), height: layout.viewport.height)
-        let viewport = textViewport.intersection(visibleRect)
+        let viewport = textViewport.intersection(unobscuredContentViewport(layout.viewport)).intersection(visibleRect)
         guard !viewport.isNull, !viewport.isEmpty else { return nil }
         return viewport
     }
