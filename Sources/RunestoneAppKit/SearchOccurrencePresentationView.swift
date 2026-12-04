@@ -172,8 +172,7 @@ extension ReadOnlyDocumentView {
         updateSearchOccurrencePresentation()
     }
 
-    /// Keeps the presentation over the visible document. The find bar's dimmed
-    /// presentation, when shown, stays above it.
+    /// Keeps folder-search occurrences aligned with the visible document.
     func updateSearchOccurrencePresentation() {
         guard let overlay = searchOccurrencePresentationView else { return }
         guard let clip = enclosingScrollView?.contentView else {
@@ -181,11 +180,7 @@ extension ReadOnlyDocumentView {
             return
         }
         if overlay.superview !== clip {
-            if let finder = textFinderPresentationView, finder.superview === clip {
-                clip.addSubview(overlay, positioned: .below, relativeTo: finder)
-            } else {
-                clip.addSubview(overlay, positioned: .above, relativeTo: nil)
-            }
+            clip.addSubview(overlay, positioned: .above, relativeTo: nil)
         }
         overlay.frame = clip.bounds
         overlay.needsDisplay = true

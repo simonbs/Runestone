@@ -404,12 +404,6 @@ public final class RunestoneEditableDocumentAttachment {
         return view.selectAndRevealDocumentRange(range)
     }
 
-    /// Presents native incremental-search results without changing document text.
-    public func setTextFinderMatches(_ ranges: [NSRange]) {
-        guard !detaching, !detached else { return }
-        view.setTextFinderMatches(ranges)
-    }
-
     /// Presents search occurrences over the document without dimming it, so they
     /// can stay up while the user edits. An occurrence with a replacement is
     /// previewed as a diff. Pass an empty array to remove the presentation.
@@ -429,8 +423,7 @@ public final class RunestoneEditableDocumentAttachment {
             return
         }
         if view.isDrawingFindIndicator {
-            let colors = TextFinderPresentationColors(editorBackground: view.enclosingScrollView?.backgroundColor ?? .textBackgroundColor)
-            view.drawTextFinderCharacters(in: range, foregroundColor: colors.selectedForeground)
+            view.drawTextFinderCharacters(in: range, foregroundColor: TextFinderPresentationColors.findIndicatorForeground)
         } else {
             view.drawTextFinderCharacters(in: range)
         }

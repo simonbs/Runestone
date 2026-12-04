@@ -8,14 +8,13 @@ final class TextFinderPresentationColorsTests: XCTestCase {
         for name in [NSAppearance.Name.aqua, .darkAqua] {
             let appearance = try XCTUnwrap(NSAppearance(named: name))
             appearance.performAsCurrentDrawingAppearance {
+                XCTAssertGreaterThanOrEqual(contrast(TextFinderPresentationColors.findIndicatorForeground, .findHighlightColor), 4.5)
                 for red in stride(from: 0.0, through: 1.0, by: 0.2) {
                     for green in stride(from: 0.0, through: 1.0, by: 0.2) {
                         for blue in stride(from: 0.0, through: 1.0, by: 0.2) {
                             let background = NSColor(srgbRed: red, green: green, blue: blue, alpha: 1)
                             let colors = TextFinderPresentationColors(editorBackground: background)
                             XCTAssertGreaterThanOrEqual(contrast(colors.matchForeground, colors.matchBackground), 4.5)
-                            XCTAssertGreaterThanOrEqual(contrast(colors.selectedForeground, colors.selectedBackground), 4.5)
-                            XCTAssertNotEqual(colors.matchBackground, colors.selectedBackground)
                             XCTAssertEqual(colors.matchBackground.alphaComponent, 1)
                         }
                     }

@@ -605,7 +605,6 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
     func updateDisplaySelection(_ selection: InputSelectionState) {
         guard !isRetired, displaySelection != selection else { return }
         displaySelection = selection
-        textFinderPresentationView?.needsDisplay = true
         searchOccurrencePresentationView?.needsDisplay = true
         gutterView?.needsDisplay = true
         needsDisplay = true
@@ -727,7 +726,6 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
         writingToolsGrammarRanges = []
         setWritingToolsPresentation(hiddenRanges: [], dimmedRanges: [])
         showWritingToolsTemporaryText(nil)
-        setTextFinderMatches([])
         syntaxConfiguration?.highlighter.cancel()
         syntaxConfiguration = nil
         syntaxCaptures.removeAll()
@@ -1497,11 +1495,10 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
     }
 
     private var gutterView: GutterView?
-    var textFinderPresentationView: TextFinderPresentationView?
     var searchOccurrencePresentationView: SearchOccurrencePresentationView?
 
     private func updateGutter() {
-        defer { updateTextFinderPresentation() }
+        defer { updateSearchOccurrencePresentation() }
         guard let viewport = enclosingScrollView?.contentView.bounds,
               !isRetired, gutterWidth > 0 else {
             gutterView?.isHidden = true

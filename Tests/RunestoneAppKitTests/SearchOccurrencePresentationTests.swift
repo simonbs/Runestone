@@ -4,18 +4,13 @@ import AppKit
 import XCTest
 
 final class SearchOccurrencePresentationTests: XCTestCase {
-    func testOccurrencesArePresentedBelowTheFindPresentationAndRemovedWhenEmpty() throws {
+    func testOccurrencesArePresentedOverTheDocumentAndRemovedWhenEmpty() throws {
         let (_, scroll, view) = makeView("let apple = 1\nlet apple = 2\n")
         view.setSearchOccurrences([.init(range: NSRange(location: 4, length: 5))])
         let overlay = try XCTUnwrap(view.searchOccurrencePresentationView)
         XCTAssertTrue(overlay.superview === scroll.contentView)
         XCTAssertEqual(overlay.frame, scroll.contentView.bounds)
         XCTAssertNil(overlay.hitTest(NSPoint(x: 10, y: 10)), "The presentation must not intercept editing")
-        // The find bar's dimmed presentation, shown later, stays above it.
-        view.setTextFinderMatches([NSRange(location: 0, length: 3)])
-        let subviews = scroll.contentView.subviews
-        let finder = try XCTUnwrap(view.textFinderPresentationView)
-        XCTAssertLessThan(try XCTUnwrap(subviews.firstIndex(of: overlay)), try XCTUnwrap(subviews.firstIndex(of: finder)))
         view.setSearchOccurrences([])
         XCTAssertNil(view.searchOccurrencePresentationView)
         XCTAssertNil(overlay.superview)
