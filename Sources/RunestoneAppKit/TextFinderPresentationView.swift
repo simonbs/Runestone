@@ -1,5 +1,6 @@
 #if canImport(AppKit)
 import AppKit
+import RunestoneEngine
 
 /// Derive borderless result fills from the actual editor theme, including when
 /// its brightness differs from the system appearance. Syntax colors cannot
@@ -42,7 +43,10 @@ struct TextFinderPresentationColors {
 /// remain untouched. The overlay includes the pinned gutter and ignores input.
 final class TextFinderPresentationView: NSView {
     weak var editor: ReadOnlyDocumentView?
-    var ranges: [NSRange] = []
+    var ranges: [NSRange] = [] {
+        didSet { rangeIndex = SearchRangeIndex(ranges: ranges) }
+    }
+    private var rangeIndex = SearchRangeIndex(ranges: [])
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -56,24 +60,22 @@ final class TextFinderPresentationView: NSView {
         context.translateBy(x: origin.x, y: origin.y)
         let colors = TextFinderPresentationColors(editorBackground: editor.enclosingScrollView?.backgroundColor ?? .textBackgroundColor)
         let visibleRanges = editor.textFinderVisibleCharacterRanges
-        let visibleMatches = ranges.filter { range in
-            visibleRanges.contains { NSIntersectionRange($0, range).length > 0 }
-        }
-        var selectedMatches: [NSRange] = []
-        var otherMatches: [NSRange] = []
+        let visibleMatches = rangeIndex.indices(intersecting: visibleRanges).map { ranges[$0] }
+        var selectedRects: [NSRect] = []
+        var otherRects: [NSRect] = []
         for range in visibleMatches {
             let rects = editor.textFinderRects(for: range)
             guard !rects.isEmpty else { continue }
             let selected = editor.presentedSelectionRange == range
-            if selected { selectedMatches.append(range) } else { otherMatches.append(range) }
+            if selected { selectedRects.append(contentsOf: rects) } else { otherRects.append(contentsOf: rects) }
             context.setFillColor((selected ? colors.selectedBackground : colors.matchBackground).cgColor)
             for rect in rects {
                 context.addPath(CGPath(roundedRect: rect.insetBy(dx: -1, dy: 0), cornerWidth: 3, cornerHeight: 3, transform: nil))
                 context.fillPath()
             }
         }
-        editor.drawTextFinderCharacters(in: otherMatches, foregroundColor: colors.matchForeground)
-        editor.drawTextFinderCharacters(in: selectedMatches, foregroundColor: colors.selectedForeground)
+        editor.drawTextFinderCharacters(in: otherRects, foregroundColor: colors.matchForeground)
+        editor.drawTextFinderCharacters(in: selectedRects, foregroundColor: colors.selectedForeground)
     }
 }
 
@@ -118,7 +120,10 @@ extension ReadOnlyDocumentView {
     }
 
     func drawTextFinderCharacters(in ranges: [NSRange], foregroundColor: NSColor) {
-        let rects = ranges.flatMap { textFinderRects(for: $0) }
+        drawTextFinderCharacters(in: ranges.flatMap { textFinderRects(for: $0) }, foregroundColor: foregroundColor)
+    }
+
+    func drawTextFinderCharacters(in rects: [NSRect], foregroundColor: NSColor) {
         guard !rects.isEmpty, let layout = visibleLayout, let context = NSGraphicsContext.current?.cgContext else { return }
         context.saveGState()
         defer { context.restoreGState() }

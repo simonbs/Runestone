@@ -552,6 +552,20 @@ final class PreparedInputEventAdapter {
         }
     }
 
+    /// Find presentation needs a current logical range, independent of any
+    /// caret affinity invalidated by wrapping or viewport layout changes.
+    var isTextFinderPresentationAvailableForHost: Bool {
+        queryForInput(false) {
+            guard !session.hasProvisionalComposition else {
+                return false
+            }
+            let range = session.selectedRange
+            let length = view.manager.stringView.string.length
+            return range.location >= 0 && range.length >= 0 && range.location <= length
+                && range.length <= length - range.location
+        }
+    }
+
     /// Captures the complete searchable string and its selection under one
     /// revision-checked query. A provisional composition is deliberately not
     /// searchable: NSTextFinder must never observe or replace text that the

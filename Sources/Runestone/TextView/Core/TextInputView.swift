@@ -840,6 +840,8 @@ final class TextInputView: UIView, UITextInput {
             }
         }
     }
+    var findResultVisibleTextRanges: [NSRange] { layoutManager.visibleTextRanges }
+
     var scrollViewWidth: CGFloat = 0 {
         didSet {
             if scrollViewWidth != oldValue {

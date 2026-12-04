@@ -1,6 +1,7 @@
 #if canImport(AppKit)
 import AppKit
 import CoreText
+import RunestoneEngine
 
 /// A search occurrence a host presents over the document, for example the
 /// results of a search across files.
@@ -31,7 +32,10 @@ public struct RunestoneSearchOccurrence: Equatable {
 /// struck through.
 final class SearchOccurrencePresentationView: NSView {
     weak var editor: ReadOnlyDocumentView?
-    var occurrences: [RunestoneSearchOccurrence] = []
+    var occurrences: [RunestoneSearchOccurrence] = [] {
+        didSet { rangeIndex = SearchRangeIndex(ranges: occurrences.map(\.range)) }
+    }
+    private var rangeIndex = SearchRangeIndex(ranges: [])
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -58,7 +62,8 @@ final class SearchOccurrencePresentationView: NSView {
         // Occurrences on one visual line are placed together, because an inserted
         // replacement moves everything after it on that line.
         var lines: [Int: [(occurrence: RunestoneSearchOccurrence, rect: NSRect)]] = [:]
-        for occurrence in occurrences where visible.contains(where: { NSIntersectionRange($0, occurrence.range).length > 0 }) {
+        for index in rangeIndex.indices(intersecting: visible) {
+            let occurrence = occurrences[index]
             let rects = editor.textFinderRects(for: occurrence.range)
             if rects.count == 1 {
                 lines[Int(rects[0].midY.rounded()), default: []].append((occurrence, rects[0]))
@@ -109,6 +114,7 @@ final class SearchOccurrencePresentationView: NSView {
     private func mark(_ occurrence: RunestoneSearchOccurrence, rect: NSRect, shift: CGFloat, font: NSFont,
                       colors: TextFinderPresentationColors, editor: ReadOnlyDocumentView, context: CGContext) {
         let baseline = editor.baseline(ofLineContaining: rect)
+        let sourceRect = rect
         let rect = rect.offsetBy(dx: shift, dy: 0)
         // The find bar's plate: one point wider than the text, with a three-point radius.
         let plate = CGPath(roundedRect: rect.insetBy(dx: -1, dy: 0), cornerWidth: Self.plateRadius, cornerHeight: Self.plateRadius, transform: nil)
@@ -127,7 +133,7 @@ final class SearchOccurrencePresentationView: NSView {
             context.fillPath()
             context.saveGState()
             context.translateBy(x: shift, y: 0)
-            editor.drawTextFinderCharacters(in: occurrence.range,
+            editor.drawTextFinderCharacters(in: [sourceRect],
                                             foregroundColor: selected ? Self.occurrenceForeground : colors.matchForeground)
             context.restoreGState()
         }

@@ -983,6 +983,15 @@ final class PreparedInputContextConnection {
         return query(nil) { $0.selectionSnapshotForHost() }
     }
 
+    /// Checks the same revision and composition gates as a find snapshot without
+    /// copying document text during viewport geometry or drawing queries.
+    var isTextFinderPresentationAvailable: Bool {
+        guard isConnectedForEditing else {
+            return false
+        }
+        return query(false, requiresFocus: false) { $0.isTextFinderPresentationAvailableForHost }
+    }
+
     func textFinderSnapshot() -> (text: String, selection: NSRange)? {
         precondition(Thread.isMainThread)
         // Find UI owns focus while searching. Keep this host query separate

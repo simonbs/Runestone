@@ -404,14 +404,18 @@ public final class RunestoneEditableDocumentAttachment {
 
     /// Draws only matched glyphs for AppKit's native selected-result indicator.
     public func drawTextFinderCharacters(in range: NSRange) {
-        guard textFinderSnapshot != nil else { return }
+        guard canPresentTextFinderMatches else {
+            return
+        }
         let colors = TextFinderPresentationColors(editorBackground: view.enclosingScrollView?.backgroundColor ?? .textBackgroundColor)
         view.drawTextFinderCharacters(in: range, foregroundColor: colors.selectedForeground)
     }
 
     /// Viewport-limited search ranges, independent of keyboard/IME focus.
     public var textFinderVisibleCharacterRanges: [NSRange] {
-        guard textFinderSnapshot != nil else { return [] }
+        guard canPresentTextFinderMatches else {
+            return []
+        }
         return view.textFinderVisibleCharacterRanges
     }
 
@@ -419,8 +423,14 @@ public final class RunestoneEditableDocumentAttachment {
     /// bidirectional matches retain separate visual segments.
     public func textFinderRects(for range: NSRange) -> [NSRect] {
         precondition(Thread.isMainThread)
-        guard textFinderSnapshot != nil else { return [] }
+        guard canPresentTextFinderMatches else {
+            return []
+        }
         return view.textFinderRects(for: range)
+    }
+
+    private var canPresentTextFinderMatches: Bool {
+        isEditable && attachment?.connection.isTextFinderPresentationAvailable == true
     }
 
     /// Applies presentation-only options without changing canonical document state.

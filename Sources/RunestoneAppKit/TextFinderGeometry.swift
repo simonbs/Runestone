@@ -6,7 +6,7 @@ extension ReadOnlyDocumentView {
     /// Never lay out offscreen text to answer AppKit's incremental-search calls.
     var textFinderVisibleCharacterRanges: [NSRange] {
         guard let viewport = textFinderViewport, let layout = visibleLayout else { return [] }
-        let length = content.length
+        let length = manager.stringView.string.length
         var ranges: [NSRange] = []
         for line in layout.lines {
             for placement in line.placements where placement.frame.intersects(viewport) {
