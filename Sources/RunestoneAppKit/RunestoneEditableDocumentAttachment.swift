@@ -163,6 +163,18 @@ public final class RunestoneEditableDocumentAttachment {
         }
     }
 
+    /// Lightweight, revision-checked find state for geometry and selection
+    /// callbacks. Reading it does not copy the document's text or attributes.
+    public struct TextFinderState: Equatable {
+        public let utf16Length: Int
+        public let selection: NSRange
+
+        public init(utf16Length: Int, selection: NSRange) {
+            self.utf16Length = utf16Length
+            self.selection = selection
+        }
+    }
+
     /// The newly created document view. Do not attempt to attach it again.
     public let view: ReadOnlyDocumentView
     private var attachment: PreparedInputDocumentAttachment?
@@ -308,6 +320,15 @@ public final class RunestoneEditableDocumentAttachment {
         return attachment?.connection.nativeTextCheckingController?.spellCheckerDocumentTag
     }
 
+    /// Current find geometry state, with the same availability gates as a full snapshot.
+    public var textFinderState: TextFinderState? {
+        precondition(Thread.isMainThread)
+        guard isEditable, let state = attachment?.connection.textFinderState else {
+            return nil
+        }
+        return TextFinderState(utf16Length: state.utf16Length, selection: state.selection)
+    }
+
     public var textFinderSnapshot: TextFinderSnapshot? {
         precondition(Thread.isMainThread)
         guard isEditable, let snapshot = attachment?.connection.textFinderSnapshot() else { return nil }
@@ -383,12 +404,6 @@ public final class RunestoneEditableDocumentAttachment {
         return view.selectAndRevealDocumentRange(range)
     }
 
-    /// Presents native incremental-search results without changing document text.
-    public func setTextFinderMatches(_ ranges: [NSRange]) {
-        guard !detaching, !detached else { return }
-        view.setTextFinderMatches(ranges)
-    }
-
     /// Presents search occurrences over the document without dimming it, so they
     /// can stay up while the user edits. An occurrence with a replacement is
     /// previewed as a diff. Pass an empty array to remove the presentation.
@@ -404,14 +419,21 @@ public final class RunestoneEditableDocumentAttachment {
 
     /// Draws only matched glyphs for AppKit's native selected-result indicator.
     public func drawTextFinderCharacters(in range: NSRange) {
-        guard textFinderSnapshot != nil else { return }
-        let colors = TextFinderPresentationColors(editorBackground: view.enclosingScrollView?.backgroundColor ?? .textBackgroundColor)
-        view.drawTextFinderCharacters(in: range, foregroundColor: colors.selectedForeground)
+        guard canPresentTextFinderMatches else {
+            return
+        }
+        if view.isDrawingFindIndicator {
+            view.drawTextFinderCharacters(in: range, foregroundColor: TextFinderPresentationColors.findIndicatorForeground)
+        } else {
+            view.drawTextFinderCharacters(in: range)
+        }
     }
 
     /// Viewport-limited search ranges, independent of keyboard/IME focus.
     public var textFinderVisibleCharacterRanges: [NSRange] {
-        guard textFinderSnapshot != nil else { return [] }
+        guard canPresentTextFinderMatches else {
+            return []
+        }
         return view.textFinderVisibleCharacterRanges
     }
 
@@ -419,8 +441,14 @@ public final class RunestoneEditableDocumentAttachment {
     /// bidirectional matches retain separate visual segments.
     public func textFinderRects(for range: NSRange) -> [NSRect] {
         precondition(Thread.isMainThread)
-        guard textFinderSnapshot != nil else { return [] }
+        guard canPresentTextFinderMatches else {
+            return []
+        }
         return view.textFinderRects(for: range)
+    }
+
+    private var canPresentTextFinderMatches: Bool {
+        isEditable && attachment?.connection.isTextFinderPresentationAvailable == true
     }
 
     /// Applies presentation-only options without changing canonical document state.

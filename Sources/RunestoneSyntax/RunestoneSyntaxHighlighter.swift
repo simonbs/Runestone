@@ -177,8 +177,16 @@ public final class RunestoneSyntaxHighlighter: RunestoneSyntaxHighlighting, @unc
                 completion(.failure(.cancelled))
                 return
             }
-            completion(.success(result.sorted {
-                $0.range.location == $1.range.location ? $0.range.length > $1.range.length : $0.range.location < $1.range.location
+            completion(.success(result.sorted { lhs, rhs in
+                if lhs.range.location != rhs.range.location {
+                    return lhs.range.location < rhs.range.location
+                }
+                if lhs.range.length != rhs.range.length {
+                    return lhs.range.length > rhs.range.length
+                }
+                // Match UIKit: dotted specializations overlay generic styles even
+                // when a grammar authors its broad string rule after its key rule.
+                return lhs.name.split(separator: ".").count < rhs.name.split(separator: ".").count
             }))
         }
         queue.addOperation(operation)
@@ -527,7 +535,7 @@ private final class Query: @unchecked Sendable {
         ts_query_cursor_set_byte_range(cursor, UInt32(utf16Range.location * 2), UInt32(NSMaxRange(utf16Range) * 2))
         ts_query_cursor_exec(cursor, pointer, ts_tree_root_node(state.tree.pointer))
         var rawMatch = TSQueryMatch(id: 0, pattern_index: 0, capture_count: 0, captures: nil)
-        var result: [RunestoneSyntaxCapture] = []
+        var result: [(pattern: UInt16, capture: RunestoneSyntaxCapture)] = []
         while !isCancelled(), ts_query_cursor_next_match(cursor, &rawMatch) {
             let rawCaptures = UnsafeBufferPointer(start: rawMatch.captures, count: Int(rawMatch.capture_count))
             guard predicatesPass(pattern: UInt32(rawMatch.pattern_index), captures: rawCaptures, text: state.text) else { continue }
@@ -537,12 +545,14 @@ private final class Query: @unchecked Sendable {
                 let clippedStart = max(start, utf16Range.location)
                 let clippedEnd = min(end, NSMaxRange(utf16Range))
                 guard clippedEnd > clippedStart else { continue }
-                result.append(RunestoneSyntaxCapture(
+                result.append((rawMatch.pattern_index, RunestoneSyntaxCapture(
                     range: NSRange(location: clippedStart, length: clippedEnd - clippedStart),
-                    name: captureName(capture.index)))
+                    name: captureName(capture.index))))
             }
         }
-        return isCancelled() ? [] : result
+        // Match completion follows tree traversal, not query order. Apply later
+        // patterns last so contextual captures override generic captures of the same node.
+        return isCancelled() ? [] : result.sorted { $0.pattern < $1.pattern }.map(\.capture)
     }
 
     /// Folding captures have range directives and heading section semantics that

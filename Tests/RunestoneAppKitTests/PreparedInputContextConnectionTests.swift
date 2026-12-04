@@ -122,7 +122,7 @@ final class PreparedInputContextConnectionTests: XCTestCase {
     func testTextFinderSnapshotSelectionAndReplacementUseDocumentDispatch() throws {
         let queue = ContextQueue()
         let owner = ContextOwner(text: "A😀B")
-        let view = ReadOnlyDocumentView(content: NSAttributedString(string: owner.text))
+        let view = FindSnapshotCountingView(snapshot: NSAttributedString(string: owner.text), fallbackHeight: 16)
         let adapter = try makeAdapter(owner, view, queue)
         let connection = try XCTUnwrap(PreparedInputContextConnection(
             adapter: adapter,
@@ -131,6 +131,13 @@ final class PreparedInputContextConnectionTests: XCTestCase {
             schedule: queue.enqueue
         ))
         XCTAssertTrue(connection.activate())
+        let reads = view.snapshotReadCount
+        for _ in 0 ..< 20 {
+            XCTAssertTrue(connection.isTextFinderPresentationAvailable)
+            XCTAssertEqual(connection.textFinderState?.utf16Length, 4)
+            XCTAssertEqual(connection.textFinderState?.selection, NSRange(location: 0, length: 0))
+        }
+        XCTAssertEqual(view.snapshotReadCount, reads)
         XCTAssertEqual(connection.textFinderSnapshot()?.text, "A😀B")
         XCTAssertEqual(connection.textFinderSnapshot()?.selection, NSRange(location: 0, length: 0))
 
@@ -146,6 +153,7 @@ final class PreparedInputContextConnectionTests: XCTestCase {
 
         owner.text = "new"
         owner.revision = UUID()
+        XCTAssertFalse(connection.isTextFinderPresentationAvailable)
         XCTAssertNil(connection.textFinderSnapshot())
         queue.runAll()
         XCTAssertEqual(view.content.string, "new")
@@ -170,10 +178,12 @@ final class PreparedInputContextConnectionTests: XCTestCase {
         XCTAssertTrue(connection.activate())
         let oldClient = try XCTUnwrap(drivers.first?.client)
         connection.suspendForFocusLoss()
+        XCTAssertFalse(connection.isTextFinderPresentationAvailable)
         XCTAssertNil(connection.textFinderSnapshot()) // Wait for blur reconstruction.
         XCTAssertFalse(connection.setSelectionForTextFinder(NSRange(location: 1, length: 2)))
         queue.runAll()
 
+        XCTAssertTrue(connection.isTextFinderPresentationAvailable)
         XCTAssertEqual(connection.textFinderSnapshot()?.text, "A😀B")
         XCTAssertNil(connection.currentInputContext)
         XCTAssertNil(connection.inputState())
@@ -192,11 +202,13 @@ final class PreparedInputContextConnectionTests: XCTestCase {
 
         owner.text = "new"
         owner.revision = UUID()
+        XCTAssertFalse(connection.isTextFinderPresentationAvailable)
         XCTAssertNil(connection.textFinderSnapshot())
         queue.runAll()
         XCTAssertEqual(connection.textFinderSnapshot()?.text, "new")
         XCTAssertFalse(connection.disconnect())
         queue.runAll()
+        XCTAssertFalse(connection.isTextFinderPresentationAvailable)
         XCTAssertNil(connection.textFinderSnapshot())
         XCTAssertTrue(connection.isDisconnected)
     }
@@ -1325,6 +1337,13 @@ private final class ContextQueue {
             limit -= 1
             pending.removeFirst()()
         }
+    }
+}
+private final class FindSnapshotCountingView: ReadOnlyDocumentView {
+    private(set) var snapshotReadCount = 0
+    override func snapshotForInputSession() -> NSAttributedString {
+        snapshotReadCount += 1
+        return super.snapshotForInputSession()
     }
 }
 #endif

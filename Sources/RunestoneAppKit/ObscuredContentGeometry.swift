@@ -6,7 +6,9 @@ extension ReadOnlyDocumentView {
     /// the area not covered by native title/status accessories.
     func unobscuredContentViewport(_ viewport: NSRect) -> NSRect {
         let scroll = enclosingScrollView
-        let insets = scroll?.contentInsets ?? NSEdgeInsetsZero
+        // The clip view includes native find bars, rulers and headers as well
+        // as the scroll view's title/status accessory insets.
+        let insets = scroll?.contentView.contentInsets ?? NSEdgeInsetsZero
         let top = max(0, insets.top)
         var bottom = max(0, insets.bottom)
         if let scroll, scroll.scrollerStyle == .legacy, let scroller = scroll.horizontalScroller, !scroller.isHidden {

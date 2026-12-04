@@ -1,3 +1,4 @@
+import RunestoneEngine
 import UIKit
 
 final class FindResultPresentationView: UIView {
@@ -14,6 +15,8 @@ final class FindResultPresentationView: UIView {
                 selectedRange = nil
                 currentBounds = .null
                 currentRanges = []
+                searchRanges = []
+                rangeIndex = SearchRangeIndex(ranges: [])
                 cachedPresentations = []
                 selectedTextSegmentSignature = []
             }
@@ -27,6 +30,15 @@ final class FindResultPresentationView: UIView {
     private var currentDimmingBounds = CGRect.null
     private var currentBounds = CGRect.null
     private var currentRanges: [HighlightedRange] = []
+    private var searchRanges: [HighlightedRange] = []
+    private var rangeIndex = SearchRangeIndex(ranges: [])
+
+    private var visibleSearchRanges: [HighlightedRange] {
+        guard let source = sourceView as? TextInputView else {
+            return searchRanges
+        }
+        return rangeIndex.indices(intersecting: source.findResultVisibleTextRanges).map { searchRanges[$0] }
+    }
     private var cachedPresentations: [RangePresentation] = []
     private var selectedTextSegmentSignature: [SelectedResultTextSegmentSignature] = []
 
@@ -38,6 +50,7 @@ final class FindResultPresentationView: UIView {
         backgroundColor = .clear
         dimmingLayer.fillColor = Self.dimmingColor.cgColor
         dimmingLayer.fillRule = .evenOdd
+        dimmingLayer.masksToBounds = true
         layer.addSublayer(dimmingLayer)
         selectedResultPlateView.isHidden = true
         selectedResultPlateView.isUserInteractionEnabled = false
@@ -53,25 +66,30 @@ final class FindResultPresentationView: UIView {
         guard isActive, let sourceView else {
             return
         }
-        let searchRanges = highlightedRanges.filter { $0.presentationRole != .standard }
+        let updatedRanges = highlightedRanges.filter { $0.presentationRole != .standard }
+        if updatedRanges.count != searchRanges.count || !zip(updatedRanges, searchRanges).allSatisfy({ $0.range == $1.range }) {
+            rangeIndex = SearchRangeIndex(ranges: updatedRanges.map(\.range))
+        }
+        searchRanges = updatedRanges
         let selected = searchRanges.first { $0.presentationRole == .selectedSearchResult }
+        let visibleRanges = visibleSearchRanges
         let shouldAnimate = selectedRange != nil && selected?.range != selectedRange
         let boundsChanged = currentBounds != sourceView.bounds
-        let rangesChanged = currentRanges != searchRanges
+        let rangesChanged = currentRanges != visibleRanges
         guard boundsChanged || rangesChanged || dimmingBounds != currentDimmingBounds else {
             return
         }
         let geometryChanged = currentBounds.width != sourceView.bounds.width
-            || currentRanges.map(\.range) != searchRanges.map(\.range)
+            || currentRanges.map(\.range) != visibleRanges.map(\.range)
         currentBounds = sourceView.bounds
-        currentRanges = searchRanges
+        currentRanges = visibleRanges
         frame = sourceView.bounds
         if geometryChanged {
-            cachedPresentations = presentations(for: searchRanges,
+            cachedPresentations = presentations(for: visibleRanges,
                                                 sourceView: sourceView,
                                                 selectionRects: selectionRects)
         } else {
-            cachedPresentations = zip(searchRanges, cachedPresentations).map { range, presentation in
+            cachedPresentations = zip(visibleRanges, cachedPresentations).map { range, presentation in
                 RangePresentation(range: range, rects: presentation.rects)
             }
         }
@@ -81,8 +99,17 @@ final class FindResultPresentationView: UIView {
     }
 
     func updateLayoutIfNeeded(selectionRects: (UITextRange) -> [UITextSelectionRect]) {
-        guard let sourceView else {
+        guard isActive, let sourceView else {
             return
+        }
+        // The text view's bounds cover the whole document. Scrolling changes its
+        // viewport instead, so refresh only results intersecting the completed layout.
+        let refreshesVisibleResults = sourceView is TextInputView
+        let previousSelectedRects = cachedPresentations.first { $0.range.presentationRole == .selectedSearchResult }?.rects
+        if refreshesVisibleResults {
+            currentRanges = visibleSearchRanges
+            cachedPresentations = presentations(for: currentRanges, sourceView: sourceView,
+                                                selectionRects: selectionRects)
         }
         let dimmingBoundsChanged = dimmingBounds != currentDimmingBounds
         let boundsChanged = sourceView.bounds != currentBounds
@@ -90,7 +117,7 @@ final class FindResultPresentationView: UIView {
         if boundsChanged {
             currentBounds = sourceView.bounds
             frame = sourceView.bounds
-            if geometryChanged {
+            if geometryChanged && !refreshesVisibleResults {
                 cachedPresentations = presentations(for: currentRanges,
                                                     sourceView: sourceView,
                                                     selectionRects: selectionRects)
@@ -99,7 +126,8 @@ final class FindResultPresentationView: UIView {
         guard let selectedIndex = cachedPresentations.firstIndex(where: { presentation in
             presentation.range.presentationRole == .selectedSearchResult
         }) else {
-            if boundsChanged || dimmingBoundsChanged {
+            if refreshesVisibleResults { updateSelectedResultPlate(animated: false) }
+            if refreshesVisibleResults || boundsChanged || dimmingBoundsChanged {
                 updateDimming()
             }
             return
@@ -113,10 +141,11 @@ final class FindResultPresentationView: UIView {
         ) ?? []
         let segmentSignature = selectedSegments.map(SelectedResultTextSegmentSignature.init)
         let selectedGeometryChanged = refreshedPresentation?.rects != selectedPresentation.rects
+            || (refreshesVisibleResults && previousSelectedRects != selectedPresentation.rects)
         if let refreshedPresentation, selectedGeometryChanged {
             cachedPresentations[selectedIndex] = refreshedPresentation
         }
-        if boundsChanged || dimmingBoundsChanged || selectedGeometryChanged {
+        if refreshesVisibleResults || boundsChanged || dimmingBoundsChanged || selectedGeometryChanged {
             updateDimming()
         }
         if geometryChanged || selectedGeometryChanged || segmentSignature != selectedTextSegmentSignature {
@@ -124,6 +153,9 @@ final class FindResultPresentationView: UIView {
         }
     }
 
+}
+
+extension FindResultPresentationView {
     private func presentations(for ranges: [HighlightedRange],
                                sourceView: UIView,
                                selectionRects: (UITextRange) -> [UITextSelectionRect]) -> [RangePresentation] {
@@ -158,8 +190,7 @@ final class FindResultPresentationView: UIView {
     private var dimmingBounds: CGRect {
         // The viewport includes adjusted content insets and scroll bounce regions
         // outside the text content, including the area behind navigation bars.
-        let viewport = (sourceView as? TextInputView)?.viewport ?? bounds
-        return bounds.union(viewport)
+        (sourceView as? TextInputView)?.viewport ?? bounds
     }
 
     private func updateDimming() {

@@ -371,35 +371,39 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
                   controllers[line.id] === controller else { return }
             scrollRangeRevealFrameToVisible(placement.frame, clip: clip)
             // Measuring rows in the destination viewport can move the target
-            // after the initial reveal. Correct using published geometry,
-            // keeping host navigation bounded and stopping if clamped.
+            // after the initial reveal, including completely outside the new
+            // viewport. Rebase the prepared fragment on its current indexed
+            // line position rather than requiring it to remain visible.
             for _ in 0..<2 {
                 guard !isRetired, rangeRevealGeneration == generation, self.contentRevision == contentRevision,
                       self.layoutWidth == layoutWidth, enclosingScrollView?.contentView === clip,
-                      let currentLine = visibleLayout?.lines.first(where: { $0.line === line }),
-                      let current = currentLine.placements.first(where: {
-                          $0.fragment.range.location <= location - line.location &&
-                          location - line.location <= $0.fragment.range.upperBound
-                      }) else { break }
+                      controllers[line.id] === controller,
+                      case .found(let current) = controller.prepareTargetPlacement(
+                          at: location, maximumNewFragmentCount: 64, horizontalInset: horizontalTextInset) else { return }
                 let visible = unobscuredContentViewport(clip.bounds)
                 guard current.frame.height <= visible.height,
-                      current.frame.minY < visible.minY || current.frame.maxY > visible.maxY else { break }
+                      current.frame.minY < visible.minY || current.frame.maxY > visible.maxY else { return }
                 let previous = clip.bounds
                 scrollRangeRevealFrameToVisible(current.frame, clip: clip)
-                if clip.bounds == previous { break }
+                if clip.bounds == previous {
+                    return
+                }
             }
         case .pending:
-            let size = documentFrameSize(for: clip)
-            if frame.size != size { setFrameSize(size) }
-            DispatchQueue.main.async { [weak self, weak clip] in
-                guard let self, let clip else { return }
-                self.continueRangeReveal(location: location, line: line, controller: controller, clip: clip,
-                                         revealWindow: revealWindow, contentRevision: contentRevision,
-                                         layoutWidth: layoutWidth,
-                                         generation: generation)
-            }
-        case .unavailable:
             break
+        case .unavailable:
+            return
+        }
+        let size = documentFrameSize(for: clip)
+        if frame.size != size { setFrameSize(size) }
+        let expectedBounds = clip.bounds
+        DispatchQueue.main.async { [weak self, weak clip] in
+            guard let self, let clip, clip.bounds == expectedBounds else {
+                return
+            }
+            self.continueRangeReveal(location: location, line: line, controller: controller, clip: clip,
+                                     revealWindow: revealWindow, contentRevision: contentRevision,
+                                     layoutWidth: layoutWidth, generation: generation)
         }
     }
 
@@ -602,7 +606,6 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
     func updateDisplaySelection(_ selection: InputSelectionState) {
         guard !isRetired, displaySelection != selection else { return }
         displaySelection = selection
-        textFinderPresentationView?.needsDisplay = true
         searchOccurrencePresentationView?.needsDisplay = true
         gutterView?.needsDisplay = true
         needsDisplay = true
@@ -724,7 +727,6 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
         writingToolsGrammarRanges = []
         setWritingToolsPresentation(hiddenRanges: [], dimmedRanges: [])
         showWritingToolsTemporaryText(nil)
-        setTextFinderMatches([])
         syntaxConfiguration?.highlighter.cancel()
         syntaxConfiguration = nil
         syntaxCaptures.removeAll()
@@ -1494,11 +1496,10 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
     }
 
     private var gutterView: GutterView?
-    var textFinderPresentationView: TextFinderPresentationView?
     var searchOccurrencePresentationView: SearchOccurrencePresentationView?
 
     private func updateGutter() {
-        defer { updateTextFinderPresentation() }
+        defer { updateSearchOccurrencePresentation() }
         guard let viewport = enclosingScrollView?.contentView.bounds,
               !isRetired, gutterWidth > 0 else {
             gutterView?.isHidden = true

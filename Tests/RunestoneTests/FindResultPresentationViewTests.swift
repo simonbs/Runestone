@@ -110,7 +110,9 @@ final class FindResultPresentationViewTests: XCTestCase {
         let sourceView = TextInputView(theme: DefaultTheme())
         sourceView.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
         sourceView.string = "x"
+        sourceView.scrollViewWidth = 320
         sourceView.viewport = CGRect(x: -20, y: -100, width: 360, height: 700)
+        sourceView.layoutIfNeeded()
         let presentationView = FindResultPresentationView(sourceView: sourceView)
         sourceView.addSubview(presentationView)
         presentationView.isActive = true
