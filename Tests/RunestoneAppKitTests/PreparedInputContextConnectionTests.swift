@@ -132,7 +132,11 @@ final class PreparedInputContextConnectionTests: XCTestCase {
         ))
         XCTAssertTrue(connection.activate())
         let reads = view.snapshotReadCount
-        for _ in 0 ..< 20 { XCTAssertTrue(connection.isTextFinderPresentationAvailable) }
+        for _ in 0 ..< 20 {
+            XCTAssertTrue(connection.isTextFinderPresentationAvailable)
+            XCTAssertEqual(connection.textFinderState?.utf16Length, 4)
+            XCTAssertEqual(connection.textFinderState?.selection, NSRange(location: 0, length: 0))
+        }
         XCTAssertEqual(view.snapshotReadCount, reads)
         XCTAssertEqual(connection.textFinderSnapshot()?.text, "A😀B")
         XCTAssertEqual(connection.textFinderSnapshot()?.selection, NSRange(location: 0, length: 0))

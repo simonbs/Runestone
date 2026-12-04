@@ -115,20 +115,20 @@ extension ReadOnlyDocumentView {
     /// Draw the existing shaped glyphs through a color mask. This preserves
     /// ligatures, bidi placement and fonts without repainting token backgrounds
     /// over the result plate or reshaping text with different attributes.
-    func drawTextFinderCharacters(in range: NSRange, foregroundColor: NSColor) {
+    func drawTextFinderCharacters(in range: NSRange, foregroundColor: NSColor? = nil) {
         drawTextFinderCharacters(in: [range], foregroundColor: foregroundColor)
     }
 
-    func drawTextFinderCharacters(in ranges: [NSRange], foregroundColor: NSColor) {
+    func drawTextFinderCharacters(in ranges: [NSRange], foregroundColor: NSColor? = nil) {
         drawTextFinderCharacters(in: ranges.flatMap { textFinderRects(for: $0) }, foregroundColor: foregroundColor)
     }
 
-    func drawTextFinderCharacters(in rects: [NSRect], foregroundColor: NSColor) {
+    func drawTextFinderCharacters(in rects: [NSRect], foregroundColor: NSColor? = nil) {
         guard !rects.isEmpty, let layout = visibleLayout, let context = NSGraphicsContext.current?.cgContext else { return }
         context.saveGState()
         defer { context.restoreGState() }
         context.clip(to: rects)
-        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        if foregroundColor != nil { context.beginTransparencyLayer(auxiliaryInfo: nil) }
         for line in layout.lines {
             for placement in line.placements where rects.contains(where: { $0.intersects(placement.frame) }) {
                 context.saveGState()
@@ -137,10 +137,12 @@ extension ReadOnlyDocumentView {
                 context.restoreGState()
             }
         }
-        context.setBlendMode(.sourceIn)
-        context.setFillColor(foregroundColor.cgColor)
-        for rect in rects { context.fill(rect) }
-        context.endTransparencyLayer()
+        if let foregroundColor {
+            context.setBlendMode(.sourceIn)
+            context.setFillColor(foregroundColor.cgColor)
+            for rect in rects { context.fill(rect) }
+            context.endTransparencyLayer()
+        }
     }
 }
 #endif

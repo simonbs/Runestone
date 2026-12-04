@@ -163,6 +163,18 @@ public final class RunestoneEditableDocumentAttachment {
         }
     }
 
+    /// Lightweight, revision-checked find state for geometry and selection
+    /// callbacks. Reading it does not copy the document's text or attributes.
+    public struct TextFinderState: Equatable {
+        public let utf16Length: Int
+        public let selection: NSRange
+
+        public init(utf16Length: Int, selection: NSRange) {
+            self.utf16Length = utf16Length
+            self.selection = selection
+        }
+    }
+
     /// The newly created document view. Do not attempt to attach it again.
     public let view: ReadOnlyDocumentView
     private var attachment: PreparedInputDocumentAttachment?
@@ -308,6 +320,15 @@ public final class RunestoneEditableDocumentAttachment {
         return attachment?.connection.nativeTextCheckingController?.spellCheckerDocumentTag
     }
 
+    /// Current find geometry state, with the same availability gates as a full snapshot.
+    public var textFinderState: TextFinderState? {
+        precondition(Thread.isMainThread)
+        guard isEditable, let state = attachment?.connection.textFinderState else {
+            return nil
+        }
+        return TextFinderState(utf16Length: state.utf16Length, selection: state.selection)
+    }
+
     public var textFinderSnapshot: TextFinderSnapshot? {
         precondition(Thread.isMainThread)
         guard isEditable, let snapshot = attachment?.connection.textFinderSnapshot() else { return nil }
@@ -407,8 +428,12 @@ public final class RunestoneEditableDocumentAttachment {
         guard canPresentTextFinderMatches else {
             return
         }
-        let colors = TextFinderPresentationColors(editorBackground: view.enclosingScrollView?.backgroundColor ?? .textBackgroundColor)
-        view.drawTextFinderCharacters(in: range, foregroundColor: colors.selectedForeground)
+        if view.isDrawingFindIndicator {
+            let colors = TextFinderPresentationColors(editorBackground: view.enclosingScrollView?.backgroundColor ?? .textBackgroundColor)
+            view.drawTextFinderCharacters(in: range, foregroundColor: colors.selectedForeground)
+        } else {
+            view.drawTextFinderCharacters(in: range)
+        }
     }
 
     /// Viewport-limited search ranges, independent of keyboard/IME focus.

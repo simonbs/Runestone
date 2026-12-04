@@ -554,15 +554,18 @@ final class PreparedInputEventAdapter {
 
     /// Find presentation needs a current logical range, independent of any
     /// caret affinity invalidated by wrapping or viewport layout changes.
-    var isTextFinderPresentationAvailableForHost: Bool {
-        queryForInput(false) {
+    var textFinderStateForHost: (utf16Length: Int, selection: NSRange)? {
+        queryForInput(nil) {
             guard !session.hasProvisionalComposition else {
-                return false
+                return nil
             }
             let range = session.selectedRange
             let length = view.manager.stringView.string.length
-            return range.location >= 0 && range.length >= 0 && range.location <= length
-                && range.length <= length - range.location
+            guard range.location >= 0, range.length >= 0, range.location <= length,
+                  range.length <= length - range.location else {
+                return nil
+            }
+            return (length, range)
         }
     }
 

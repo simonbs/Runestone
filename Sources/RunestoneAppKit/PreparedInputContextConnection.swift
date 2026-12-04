@@ -985,11 +985,13 @@ final class PreparedInputContextConnection {
 
     /// Checks the same revision and composition gates as a find snapshot without
     /// copying document text during viewport geometry or drawing queries.
-    var isTextFinderPresentationAvailable: Bool {
+    var isTextFinderPresentationAvailable: Bool { textFinderState != nil }
+
+    var textFinderState: (utf16Length: Int, selection: NSRange)? {
         guard isConnectedForEditing else {
-            return false
+            return nil
         }
-        return query(false, requiresFocus: false) { $0.isTextFinderPresentationAvailableForHost }
+        return query(nil, requiresFocus: false) { $0.textFinderStateForHost }
     }
 
     func textFinderSnapshot() -> (text: String, selection: NSRange)? {
