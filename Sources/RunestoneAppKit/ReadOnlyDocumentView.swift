@@ -1017,8 +1017,14 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
         finishInitialSyntaxPaint()
         let previousHorizontalTextInset = horizontalTextInset
         let replacement = NSAttributedString(attributedString: content)
+        let responder = self as? PreparedInputResponderView
+        let changesText = responder != nil &&
+            (range.length != replacement.length || !text.substring(with: range).utf16.elementsEqual(replacement.string.utf16))
         guard let edit = LineEditTransaction.replace(in: manager, range: range, with: replacement.string) else { return nil }
         snapshot.replaceCharacters(in: range, with: replacement)
+        if changesText {
+            responder?.rebaseTextCheckingAnnotations(afterReplacing: range, withLength: replacement.length)
+        }
         writingToolsEditProtection.didReplace(range, withLength: replacement.length)
         let revision = UUID()
         contentRevision = revision

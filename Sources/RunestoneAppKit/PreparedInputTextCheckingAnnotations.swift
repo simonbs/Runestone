@@ -33,6 +33,41 @@ final class PreparedInputTextCheckingAnnotations {
         entries.removeAll { $0.values.isEmpty }
     }
 
+    func rebase(afterReplacing range: NSRange, withLength length: Int, in text: NSString) {
+        let oldEnd = NSMaxRange(range)
+        let delta = length - range.length
+        entries = entries.compactMap { entry in
+            let end = NSMaxRange(entry.range)
+            if end <= range.location {
+                // An edit at the boundary can join the annotated word with its neighbor.
+                guard end < range.location || Self.isWhitespaceOrDocumentEdge(at: end, in: text) else {
+                    return nil
+                }
+                return entry
+            }
+            if entry.range.location >= oldEnd {
+                var shifted = entry
+                shifted.range.location += delta
+                guard entry.range.location > oldEnd ||
+                    Self.isWhitespaceOrDocumentEdge(at: shifted.range.location - 1, in: text) else {
+                    return nil
+                }
+                return shifted
+            }
+            return nil
+        }
+    }
+
+    private static func isWhitespaceOrDocumentEdge(at index: Int, in text: NSString) -> Bool {
+        guard index >= 0, index < text.length else {
+            return true
+        }
+        guard let scalar = UnicodeScalar(text.character(at: index)) else {
+            return false
+        }
+        return CharacterSet.whitespacesAndNewlines.contains(scalar)
+    }
+
     var spellingRanges: [NSRange] {
         entries.compactMap { entry in
             guard let state = entry.values[.spellingState].flatMap(Int.init),

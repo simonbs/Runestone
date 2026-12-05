@@ -300,9 +300,12 @@ final class PreparedInputContextConnection {
         if checksSpellingWhileTyping { view.needsDisplay = true }
     }
 
+    func rebaseTextCheckingAnnotations(afterReplacing range: NSRange, withLength length: Int) {
+        textCheckingAnnotations.rebase(afterReplacing: range, withLength: length, in: view.manager.stringView.string)
+    }
+
     fileprivate func replaceTextCheckingRange(_ range: NSRange, with value: NSAttributedString) {
         guard !view.isWritingToolsActive, replaceForTextFinder(range, with: value.string) else { return }
-        textCheckingAnnotations.removeAll()
         textCheckingController?.didChangeText(in: range)
     }
 
@@ -736,7 +739,6 @@ final class PreparedInputContextConnection {
                       self.inputActionGeneration == expectedAction, self.activated,
                       self.isConnectedForEditing,
                       self.adapter.installedRevisionForDispatch == expectedRevision else { return }
-                self.textCheckingAnnotations.removeAll()
                 self.textCheckingController?.didChangeText(in: range)
                 if (isWhitespace || isPunctuation) && self.correctCompletedWord(
                     before: range.location, caret: caret.location, delimiter: text, allowsSpelling: isWhitespace

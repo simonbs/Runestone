@@ -462,7 +462,7 @@ final class PreparedInputResponderViewTests: XCTestCase {
     }
 }
 
-private final class ResponderTestDriver: PreparedInputContextConnection.Driver {
+final class ResponderTestDriver: PreparedInputContextConnection.Driver {
     weak var client: NSTextInputClient?
     private let object = NSObject()
     init(_ client: NSTextInputClient) { self.client = client }
@@ -475,7 +475,7 @@ private final class ResponderTestDriver: PreparedInputContextConnection.Driver {
     func deactivate() {}
 }
 
-private final class ResponderTestHost: RunestoneInputDocumentHost {
+final class ResponderTestHost: RunestoneInputDocumentHost {
     var text: String
     var inputRevision = UUID()
     let lifetime = RunestoneInputDocumentLifetime()
@@ -528,7 +528,7 @@ private final class ResponderSnapshotLease: RunestoneInputReconstructionReservat
     func close() { host.busy = false }
 }
 
-private final class ResponderTestQueue {
+final class ResponderTestQueue {
     private var pending: [() -> Void] = []
     func enqueue(_ block: @escaping () -> Void) { pending.append(block) }
     func runAll() {

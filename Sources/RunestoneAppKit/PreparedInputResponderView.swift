@@ -1504,6 +1504,10 @@ final class PreparedInputResponderView: ReadOnlyDocumentView,
         return result
     }
 
+    func rebaseTextCheckingAnnotations(afterReplacing range: NSRange, withLength length: Int) {
+        inputConnection?.rebaseTextCheckingAnnotations(afterReplacing: range, withLength: length)
+    }
+
     func writingToolsGrammarPolicyDidChange() {
         inputConnection?.writingToolsGrammarPolicyDidChange()
     }
