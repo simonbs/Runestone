@@ -35,6 +35,18 @@ Runestone uses GitHub's [Tree-sitter](https://tree-sitter.github.io/tree-sitter/
 - Specify line endings (CR, LF, CRLF) to use when inserting a line break.
 - Automatically detect line endings in a text.
 
+## Package platforms
+
+The package exports `Runestone`, `RunestoneEngine`, `RunestoneAppKit`, and
+`TreeSitter`. `Runestone` is the UIKit-based iOS editor. `RunestoneEngine`
+contains shared line, layout, and Core Text geometry primitives, while
+`RunestoneAppKit` provides a macOS 26 read-only document view, rendering helpers,
+and document-host integration protocols. Its editable attachment and responder
+are internal and are not a public editor API. `TreeSitter` is the C library used
+by the iOS editor. For the native Mac capability map, app dependency evidence,
+and open scale work, see [Native Mac integration](Documentation/NativeMacIntegration.md).
+To run isolated macOS engine tests, use `Scripts/test-engine-macos.sh`.
+
 ## 🚀 Getting Started
 
 Please refer to the [Getting Started](https://docs.runestone.app/documentation/runestone/gettingstarted) article in the documentation and the [Meet Runestone](https://docs.runestone.app/tutorials/meet-runestone) series of tutorials.

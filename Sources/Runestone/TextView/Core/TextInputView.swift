@@ -1,5 +1,6 @@
 // swiftlint:disable file_length
 import Combine
+import RunestoneEngine
 import UIKit
 
 protocol TextInputViewDelegate: AnyObject {
@@ -69,10 +70,12 @@ extension TextInputView {
         delegate?.textInputViewWillBeginFoldingTransition(self)
         layoutManager.animateFoldingChange(atRow: row, animated: animated, changes: {
             _ = self.foldingController.toggle(at: row)
+            #if !os(visionOS)
             if animated, self.window != nil, self.isCodeFoldingHapticFeedbackEnabled {
                 let feedback = isCollapsing ? self.collapseFeedback : self.expandFeedback
                 feedback.impactOccurred(intensity: 0.5)
             }
+            #endif
             self.applyFoldingProjection()
             self.layoutManager.layoutIfNeeded()
             self.setNeedsLayout()
@@ -226,6 +229,18 @@ final class TextInputView: UIView, UITextInput {
         didSet { invalidateSpellChecking(preservingParagraphLanguages: false) }
     }
     var autocapitalizationType: UITextAutocapitalizationType = .sentences
+    var isInlinePredictionEnabled = false {
+        didSet {
+            if oldValue != isInlinePredictionEnabled, isFirstResponder {
+                reloadInputViews()
+            }
+        }
+    }
+    @available(iOS 17.0, tvOS 17.0, *)
+    var inlinePredictionType: UITextInlinePredictionType {
+        get { isInlinePredictionEnabled ? .default : .no }
+        set { isInlinePredictionEnabled = newValue != .no }
+    }
     var smartQuotesType: UITextSmartQuotesType = .default
     var smartDashesType: UITextSmartDashesType = .default
     var smartInsertDeleteType: UITextSmartInsertDeleteType = .default
@@ -377,10 +392,23 @@ final class TextInputView: UIView, UITextInput {
         selectionBeforeWritingTools = selectedRange
     }
 
-    @objc var insertionPointColor: UIColor = .label {
+    @objc var insertionPointColor: UIColor {
+        usesBlockCaret ? .clear : configuredInsertionPointColor
+    }
+
+    var usesBlockCaret = false {
         didSet {
-            if insertionPointColor != oldValue {
+            guard oldValue != usesBlockCaret else { return }
+            updateCaretColor()
+            setNeedsLayout()
+        }
+    }
+
+    var configuredInsertionPointColor: UIColor = .label {
+        didSet {
+            if configuredInsertionPointColor != oldValue {
                 updateCaretColor()
+                setNeedsLayout()
             }
         }
     }
@@ -441,8 +469,10 @@ final class TextInputView: UIView, UITextInput {
     }
     let foldingController = CodeFoldingController()
     var isCodeFoldingHapticFeedbackEnabled = true
+    #if !os(visionOS)
     lazy var collapseFeedback = UIImpactFeedbackGenerator(style: .rigid)
     lazy var expandFeedback = UIImpactFeedbackGenerator(style: .soft)
+    #endif
     private var foldingRevision: UInt = 0
     private var isApplyingFoldingEdit = false
     var lineSelectionDisplayType: LineSelectionDisplayType {
@@ -614,9 +644,11 @@ final class TextInputView: UIView, UITextInput {
         }
         set {
             if newValue != layoutManager.textContainerInset {
-                caretRectService.textContainerInset = newValue
-                selectionRectService.textContainerInset = newValue
-                contentSizeService.textContainerInset = newValue
+                let textInsets = TextInsets(top: newValue.top, left: newValue.left,
+                                            bottom: newValue.bottom, right: newValue.right)
+                caretRectService.textContainerInset = textInsets
+                selectionRectService.textContainerInset = textInsets
+                contentSizeService.textContainerInset = textInsets
                 layoutManager.textContainerInset = newValue
                 layoutManager.setNeedsLayout()
                 setNeedsLayout()
@@ -760,6 +792,7 @@ final class TextInputView: UIView, UITextInput {
 
     // MARK: - Contents
     weak var delegate: TextInputViewDelegate?
+    var pasteboardStringProvider: () -> String? = { UIPasteboard.general.string }
     var string: NSString {
         get {
             stringView.string
@@ -767,6 +800,8 @@ final class TextInputView: UIView, UITextInput {
         set {
             if newValue != stringView.string {
                 stopWritingTools()
+                markedTextUndoState = nil
+                markedRange = nil
                 resetCodeFolding()
                 textMutationVersion &+= 1
                 invalidateSpellChecking(preservingParagraphLanguages: false)
@@ -805,6 +840,8 @@ final class TextInputView: UIView, UITextInput {
             }
         }
     }
+    var findResultVisibleTextRanges: [NSRange] { layoutManager.visibleTextRanges }
+
     var scrollViewWidth: CGFloat = 0 {
         didSet {
             if scrollViewWidth != oldValue {
@@ -830,9 +867,14 @@ final class TextInputView: UIView, UITextInput {
             }
         }
     }
+    private var selectionGeneration = UUID()
+    private var compositionGeneration = UUID()
+    private var isHandlingLogicalNewline = false
+    private var isInsertingLogicalNewline = false
     private var _selectedRange: NSRange? {
         didSet {
             if _selectedRange != oldValue {
+                selectionGeneration = UUID()
                 if !isApplyingFoldingEdit, let range = _selectedRange { revealFoldedRange(range) }
                 layoutManager.selectedRange = _selectedRange
                 layoutManager.setNeedsLayoutLineSelection()
@@ -927,11 +969,29 @@ final class TextInputView: UIView, UITextInput {
         }
         set {
             if layoutManager.markedRange != newValue {
+                compositionGeneration = UUID()
+                setAttributedMarkedTextPresentation(nil)
                 invalidateSpellChecking()
             }
             layoutManager.markedRange = newValue
         }
     }
+    private let blockCaretView = BlockCaretView()
+    private struct MarkedTextPresentation {
+        let range: NSRange
+        let text: NSAttributedString
+        let baseFont: UIFont
+        let baseColor: UIColor
+    }
+    private var attributedMarkedText: MarkedTextPresentation?
+    // The typing timer may expire while UIKit displays provisional text.
+    // Retain only the replaced span and publish its undo step on commit.
+    private struct MarkedTextUndoState {
+        let location: Int
+        let originalText: String
+        let selection: NSRange?
+    }
+    private var markedTextUndoState: MarkedTextUndoState?
     private var floatingCaretView: FloatingCaretView?
     private var insertionPointColorBeforeFloatingBegan: UIColor = .label
     private var maximumLeadingCharacterPairComponentLength = 0
@@ -1039,6 +1099,7 @@ final class TextInputView: UIView, UITextInput {
         }
         let didBecomeFirstResponder = super.becomeFirstResponder()
         if didBecomeFirstResponder {
+            setNeedsLayout()
             invalidateSpellChecking()
             delegate?.textInputViewDidBeginEditing(self)
         } else {
@@ -1055,6 +1116,7 @@ final class TextInputView: UIView, UITextInput {
     override func resignFirstResponder() -> Bool {
         let didResignFirstResponder = super.resignFirstResponder()
         if didResignFirstResponder {
+            blockCaretView.isHidden = true
             dismissSpellingMenu()
             delegate?.textInputViewDidEndEditing(self)
         }
@@ -1074,6 +1136,7 @@ final class TextInputView: UIView, UITextInput {
         checkVisibleSpellingIfNeeded()
         updateLegacySpellingMenuIfNeeded()
         writingToolsController?.layoutDidChange()
+        updateBlockCaret()
         if findResultPresentationView.isActive {
             bringSubviewToFront(findResultPresentationView)
             findResultPresentationView.updateLayoutIfNeeded(selectionRects: selectionRects(for:))
@@ -1098,11 +1161,29 @@ final class TextInputView: UIView, UITextInput {
     }
 
     override func paste(_ sender: Any?) {
-        if let selectedTextRange = selectedTextRange, let string = UIPasteboard.general.string {
-            inputDelegate?.selectionWillChange(self)
-            let preparedText = prepareTextForInsertion(string)
-            replace(selectedTextRange, withText: preparedText)
-            inputDelegate?.selectionDidChange(self)
+        guard let selectedRange = selectedRange else { return }
+        let version = textMutationVersion
+        let contextVersion = writingToolsContextVersion
+        let selectionRevision = selectionGeneration
+        let compositionRevision = compositionGeneration
+        let initialMarkedRange = markedRange
+        let isCurrent = {
+            self.textMutationVersion == version && self.writingToolsContextVersion == contextVersion &&
+                self.selectionGeneration == selectionRevision && self.compositionGeneration == compositionRevision &&
+                self.selectedRange == selectedRange && self.markedRange == initialMarkedRange
+        }
+        guard let string = pasteboardStringProvider(), isCurrent() else { return }
+        let delegate = inputDelegate
+        delegate?.selectionWillChange(self)
+        defer { delegate?.selectionDidChange(self) }
+        guard isCurrent(), shouldChangeText(in: selectedRange, replacementText: string), isCurrent() else { return }
+        var installedSelectionRevision: UUID?
+        let didReplace = replaceText(in: selectedRange, with: string, isStillValid: isCurrent,
+            didInstallSelection: { installedSelectionRevision = self.selectionGeneration })
+        if didReplace, textMutationVersion == version &+ 1,
+           installedSelectionRevision != nil, installedSelectionRevision == selectionGeneration,
+           compositionGeneration == compositionRevision {
+            self.delegate?.textInputViewDidChangeSelection(self)
         }
     }
 
@@ -1157,6 +1238,8 @@ final class TextInputView: UIView, UITextInput {
 
     func setState(_ state: TextViewState, addUndoAction: Bool = false) {
         stopWritingTools()
+        markedTextUndoState = nil
+        markedRange = nil
         resetCodeFolding()
         textMutationVersion &+= 1
         invalidateSpellChecking(preservingParagraphLanguages: false)
@@ -1268,6 +1351,7 @@ final class TextInputView: UIView, UITextInput {
 
     override func didMoveToWindow() {
         if window == nil {
+            blockCaretView.isHidden = true
             stopWritingTools()
             didDismissWritingTools()
         }
@@ -1423,8 +1507,8 @@ private extension TextInputView {
 extension TextInputView {
     func beginFloatingCursor(at point: CGPoint) {
         if floatingCaretView == nil, let position = closestPosition(to: point) {
-            insertionPointColorBeforeFloatingBegan = insertionPointColor
-            insertionPointColor = insertionPointColorBeforeFloatingBegan.withAlphaComponent(0.5)
+            insertionPointColorBeforeFloatingBegan = configuredInsertionPointColor
+            configuredInsertionPointColor = insertionPointColorBeforeFloatingBegan.withAlphaComponent(0.5)
             updateCaretColor()
             let caretRect = self.caretRect(for: position)
             let caretOrigin = CGPoint(x: point.x - caretRect.width / 2, y: point.y - caretRect.height / 2)
@@ -1433,6 +1517,7 @@ extension TextInputView {
             floatingCaretView.frame = CGRect(origin: caretOrigin, size: caretRect.size)
             addSubview(floatingCaretView)
             self.floatingCaretView = floatingCaretView
+            blockCaretView.isHidden = true
             delegate?.textInputViewDidBeginFloatingCursor(self)
         }
     }
@@ -1446,11 +1531,45 @@ extension TextInputView {
     }
 
     func endFloatingCursor() {
-        insertionPointColor = insertionPointColorBeforeFloatingBegan
+        configuredInsertionPointColor = insertionPointColorBeforeFloatingBegan
         updateCaretColor()
         floatingCaretView?.removeFromSuperview()
         floatingCaretView = nil
+        setNeedsLayout()
         delegate?.textInputViewDidEndFloatingCursor(self)
+    }
+
+    private func updateBlockCaret() {
+        guard usesBlockCaret, isFirstResponder, isEditing, window != nil, floatingCaretView == nil,
+              let selection = selectedRange, selection.length == 0 else {
+            blockCaretView.isHidden = true
+            return
+        }
+
+        let location = selection.location
+        let string = stringView.string
+        var rect = caretRect(at: location)
+        var glyph: String?
+        var width = ("M" as NSString).size(withAttributes: [.font: theme.font, .kern: kern]).width
+        if location < string.length {
+            let range = string.rangeOfComposedCharacterSequence(at: location)
+            let character = string.substring(with: range)
+            if character.rangeOfCharacter(from: .newlines) == nil {
+                let next = caretRectService.caretRect(at: NSMaxRange(range), allowMovingCaretToNextLineFragment: false)
+                if abs(next.minY - rect.minY) < 0.5, abs(next.minX - rect.minX) > 0.5 {
+                    width = abs(next.minX - rect.minX)
+                    rect.origin.x = min(rect.minX, next.minX)
+                }
+                if !character.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    glyph = character
+                }
+            }
+        }
+        rect.size.width = max(Caret.width, width)
+        if blockCaretView.superview == nil { addSubview(blockCaretView) }
+        bringSubviewToFront(blockCaretView)
+        blockCaretView.update(frame: rect, glyph: glyph, font: theme.font,
+                              color: configuredInsertionPointColor.resolvedColor(with: traitCollection))
     }
 
     private func updateCaretColor() {
@@ -1486,8 +1605,12 @@ extension TextInputView {
 // MARK: - Editing
 extension TextInputView {
     func insertText(_ text: String) {
+        insertText(text, fromKeyboard: true)
+    }
+
+    func insertText(_ text: String, fromKeyboard: Bool) {
         // A typed tab follows the indentation strategy. Replacement and pasted text retain literal tabs.
-        let preparedText = text == "\t" ? indentStrategy.string(indentLevel: 1) : prepareTextForInsertion(text)
+        let preparedText = text == "\t" ? indentStrategy.string(indentLevel: 1) : text
         isRestoringPreviouslyDeletedText = hasDeletedTextWithPendingLayoutSubviews
         hasDeletedTextWithPendingLayoutSubviews = false
         defer {
@@ -1503,16 +1626,42 @@ extension TextInputView {
         // before calling -insertText(_:), so we do it manually. This issue can be tested by entering a backtick (`) in an empty
         // document, then pressing any arrow key (up, right, down or left) followed by the return key.
         // The backtick will remain marked unless we manually clear the marked range.
+        let compositionUndo = markedTextUndoState
+        markedTextUndoState = nil
         markedRange = nil
-        if LineEnding(symbol: text) != nil {
-            indentController.insertLineBreak(in: selectedRange, using: lineEndings)
-            layoutIfNeeded()
-            delegate?.textInputViewDidChangeSelection(self)
-        } else {
-            replaceText(in: selectedRange, with: preparedText)
-            layoutIfNeeded()
-            delegate?.textInputViewDidChangeSelection(self)
-        }
+        if compositionUndo != nil { timedUndoManager.endUndoGrouping() }
+        replaceText(in: selectedRange, with: preparedText, selectedRangeAfterUndo: compositionUndo?.selection,
+                    replacingTextForUndo: compositionUndo?.originalText)
+        if compositionUndo != nil { timedUndoManager.endUndoGrouping() }
+        layoutIfNeeded()
+        delegate?.textInputViewDidChangeSelection(self)
+    }
+
+    /// Used only when the input source identifies a logical newline command.
+    /// Generic UITextInput insertion is ambiguous and remains literal.
+    @discardableResult
+    func insertLogicalNewline() -> Bool {
+        guard !isHandlingLogicalNewline, markedRange == nil, let selectedRange = selectedRange,
+              let symbol = RunestoneLineEndingPolicy.newline(in: string, replacing: selectedRange) else { return false }
+        isHandlingLogicalNewline = true
+        defer { isHandlingLogicalNewline = false }
+        let selectionRevision = selectionGeneration
+        let compositionRevision = compositionGeneration
+        guard shouldChangeText(in: selectedRange, replacementText: symbol),
+              self.selectedRange == selectedRange, markedRange == nil,
+              selectionGeneration == selectionRevision, compositionGeneration == compositionRevision else { return false }
+        let previousVersion = textMutationVersion
+        isInsertingLogicalNewline = true
+        defer { isInsertingLogicalNewline = false }
+        guard indentController.insertLineBreak(in: selectedRange, symbol: symbol),
+              textMutationVersion == previousVersion &+ 1, compositionGeneration == compositionRevision else { return false }
+        let completedSelectionRevision = selectionGeneration
+        layoutIfNeeded()
+        guard textMutationVersion == previousVersion &+ 1, selectionGeneration == completedSelectionRevision,
+              compositionGeneration == compositionRevision else { return false }
+        delegate?.textInputViewDidChangeSelection(self)
+        return textMutationVersion == previousVersion &+ 1 && selectionGeneration == completedSelectionRevision &&
+            compositionGeneration == compositionRevision
     }
 
     func deleteBackward() {
@@ -1523,7 +1672,9 @@ extension TextInputView {
         let deleteRange = rangeForDeletingText(in: selectedRange)
         // If we're deleting everything in the marked range then we clear the marked range. UITextInput doesn't do that for us.
         // Can be tested by entering a backtick (`) in an empty document and deleting it.
+        let compositionUndo = deleteRange == markedRange ? markedTextUndoState : nil
         if deleteRange == markedRange {
+            markedTextUndoState = nil
             markedRange = nil
         }
         guard shouldChangeText(in: deleteRange, replacementText: "") else {
@@ -1553,7 +1704,8 @@ extension TextInputView {
             timedUndoManager.endUndoGrouping()
             timedUndoManager.beginUndoGrouping()
         }
-        replaceText(in: deleteRange, with: "", selectedRangeAfterUndo: selectedRangeAfterUndo)
+        replaceText(in: deleteRange, with: "", selectedRangeAfterUndo: compositionUndo?.selection ?? selectedRangeAfterUndo,
+                    replacingTextForUndo: compositionUndo?.originalText)
         // Sending selection changed without calling the input delegate directly. This ensures that both inputting Korean letters and deleting entire words with Option+Backspace works properly.
         sendSelectionChangedToTextSelectionView()
         if isDeletingMultipleCharacters {
@@ -1563,9 +1715,8 @@ extension TextInputView {
     }
 
     func replace(_ range: UITextRange, withText text: String) {
-        let preparedText = prepareTextForInsertion(text)
-        if let indexedRange = range as? IndexedRange, shouldChangeText(in: indexedRange.range.nonNegativeLength, replacementText: preparedText) {
-            replaceText(in: indexedRange.range.nonNegativeLength, with: preparedText)
+        if let indexedRange = range as? IndexedRange, shouldChangeText(in: indexedRange.range.nonNegativeLength, replacementText: text) {
+            replaceText(in: indexedRange.range.nonNegativeLength, with: text)
             delegate?.textInputViewDidChangeSelection(self)
         }
     }
@@ -1643,7 +1794,7 @@ extension TextInputView {
     }
 
     /// Applies a plain-text Writing Tools replacement through the normal editing pipeline.
-    /// The returned string is the actual inserted text, including line-ending normalization.
+    /// The returned string is the actual inserted text, preserving its line endings.
     func replaceTextForWritingTools(in range: NSRange, with text: String) -> String? {
         replaceTextFromSystem(in: range, with: text, isWritingToolsReplacement: true)
     }
@@ -1657,7 +1808,7 @@ extension TextInputView {
         }
         let originalVersion = textMutationVersion
         let originalContextVersion = writingToolsContextVersion
-        let preparedText = prepareTextForInsertion(text)
+        let preparedText = text
         guard !isWritingToolsReplacement || allowsWritingToolsReplacement(in: range, with: preparedText),
               textMutationVersion == originalVersion, writingToolsContextVersion == originalContextVersion else {
             return nil
@@ -1732,15 +1883,19 @@ extension TextInputView {
     private func replaceText(in range: NSRange,
                              with newString: String,
                              selectedRangeAfterUndo: NSRange? = nil,
+                             replacingTextForUndo: String? = nil,
                              undoActionName: String = L10n.Undo.ActionName.typing,
-                             isWritingToolsReplacement: Bool = false) -> Bool {
-        guard WritingToolsRange.isValid(range, in: string) else {
+                             isWritingToolsReplacement: Bool = false,
+                             isStillValid: () -> Bool = { true },
+                             didInstallSelection: (() -> Void)? = nil) -> Bool {
+        guard WritingToolsRange.isValid(range, in: string), isStillValid() else {
             return false
         }
         layoutManager.cancelFoldingAnimation()
         revealFoldedRange(range)
         lineManager.setCollapsedLineRanges([])
         if !isWritingToolsReplacement { checkpointWritingToolsUndo() }
+        guard isStillValid(), WritingToolsRange.isValid(range, in: string) else { return false }
         let previousText = writingToolsController?.hasContext == true ? string.copy() as? NSString : nil
         let previousVersion = textMutationVersion
         textMutationVersion &+= 1
@@ -1748,12 +1903,17 @@ extension TextInputView {
         let nsNewString = newString as NSString
         let currentText = text(in: range) ?? ""
         let newRange = NSRange(location: range.location, length: nsNewString.length)
-        if !isWritingToolsActive || !isWritingToolsReplacement {
-            addUndoOperation(replacing: newRange, withText: currentText, selectedRangeAfterUndo: selectedRangeAfterUndo, actionName: undoActionName)
+        if !isUpdatingMarkedText, markedTextUndoState == nil,
+           !isWritingToolsActive || !isWritingToolsReplacement {
+            let undoText = replacingTextForUndo ?? currentText
+            if replacingTextForUndo == nil || undoText != newString {
+                addUndoOperation(replacing: newRange, withText: undoText, selectedRangeAfterUndo: selectedRangeAfterUndo, actionName: undoActionName)
+            }
         }
         isApplyingFoldingEdit = true
         defer { isApplyingFoldingEdit = false }
         _selectedRange = NSRange(location: newRange.upperBound, length: 0)
+        didInstallSelection?()
         let textEditHelper = TextEditHelper(stringView: stringView, lineManager: lineManager, lineEndings: lineEndings)
         let textEditResult = textEditHelper.replaceText(in: range, with: newString)
         let textChange = textEditResult.textChange
@@ -1829,19 +1989,13 @@ extension TextInputView {
         }
     }
 
-    private func prepareTextForInsertion(_ text: String) -> String {
-        // Normalize to LF first so CRLF pairs and newly inserted delimiters are not replaced twice.
-        let normalizedText = text.replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-        return normalizedText.replacingOccurrences(of: "\n", with: lineEndings.symbol)
-    }
 }
 
 // MARK: - Selection
 extension TextInputView {
     func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
         if let indexedRange = range as? IndexedRange {
-            return selectionRectService.selectionRects(in: indexedRange.range.nonNegativeLength)
+            return selectionRectService.selectionRects(in: indexedRange.range.nonNegativeLength).map(TextSelectionRect.init)
         } else {
             return []
         }
@@ -1933,6 +2087,14 @@ extension TextInputView {
 // MARK: - Marking
 extension TextInputView {
     func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        updateMarkedText(markedText, attributes: nil, selectedRange: selectedRange)
+    }
+
+    func setAttributedMarkedText(_ markedText: NSAttributedString?, selectedRange: NSRange) {
+        updateMarkedText(markedText?.string, attributes: markedText, selectedRange: selectedRange)
+    }
+
+    private func updateMarkedText(_ markedText: String?, attributes: NSAttributedString?, selectedRange: NSRange) {
         guard stopWritingToolsBeforeEditing() else {
             return
         }
@@ -1945,7 +2107,19 @@ extension TextInputView {
         guard shouldChangeText(in: range, replacementText: markedText) else {
             return
         }
+        if markedTextUndoState == nil, !markedText.isEmpty {
+            timedUndoManager.endUndoGrouping()
+            markedTextUndoState = MarkedTextUndoState(location: range.location, originalText: text(in: range) ?? "", selection: self.selectedRange)
+        }
         markedRange = markedText.isEmpty ? nil : NSRange(location: range.location, length: markedText.utf16.count)
+        if let attributes, !markedText.isEmpty {
+            setAttributedMarkedTextPresentation(MarkedTextPresentation(
+                range: NSRange(location: range.location, length: attributes.length),
+                text: NSAttributedString(attributedString: attributes), baseFont: theme.font, baseColor: theme.textColor
+            ))
+        } else {
+            setAttributedMarkedTextPresentation(nil)
+        }
         replaceText(in: range, with: markedText)
         // The selected range passed to setMarkedText(_:selectedRange:) is local to the marked range.
         let preferredSelectedRange = NSRange(location: range.location + selectedRange.location, length: selectedRange.length)
@@ -1953,10 +2127,74 @@ extension TextInputView {
         _selectedRange = safeSelectionRange(from: preferredSelectedRange)
         inputDelegate?.selectionDidChange(self)
         delegate?.textInputViewDidUpdateMarkedRange(self)
+        if markedText.isEmpty { finishMarkedTextUndo(in: NSRange(location: range.location, length: 0)) }
+    }
+
+    private func finishMarkedTextUndo(in range: NSRange) {
+        guard let state = markedTextUndoState else {
+            return
+        }
+        markedTextUndoState = nil
+        guard range.location == state.location,
+              let current = text(in: range), current != state.originalText else {
+            return
+        }
+        timedUndoManager.endUndoGrouping()
+        addUndoOperation(replacing: range, withText: state.originalText, selectedRangeAfterUndo: state.selection)
+        timedUndoManager.endUndoGrouping()
+    }
+
+    private func setAttributedMarkedTextPresentation(_ presentation: MarkedTextPresentation?) {
+        let oldRange = attributedMarkedText?.range
+        guard oldRange != nil || presentation != nil else { return }
+        attributedMarkedText = presentation
+        layoutManager.usesAttributedMarkedText = presentation != nil
+        for controller in lineControllerStorage {
+            let lineRange = NSRange(location: controller.line.location, length: controller.line.data.totalLength)
+            if [oldRange, presentation?.range].compactMap({ $0 }).contains(where: { NSIntersectionRange($0, lineRange).length > 0 }) {
+                controller.invalidateSyntaxHighlighting()
+            }
+        }
+        layoutManager.setNeedsLayout()
+    }
+
+    func textStyling(at position: UITextPosition, in direction: UITextStorageDirection) -> [NSAttributedString.Key: Any]? {
+        [.font: theme.font, .foregroundColor: theme.textColor, .kern: kern]
+    }
+
+    func attributedText(in range: UITextRange) -> NSAttributedString {
+        guard let range = (range as? IndexedRange)?.range, let text = stringView.substring(in: range) else {
+            return NSAttributedString(string: "")
+        }
+        let result = NSMutableAttributedString(string: text, attributes: [.font: theme.font, .foregroundColor: theme.textColor, .kern: kern])
+        applyMarkedTextAttributes(to: result, in: range)
+        return result
+    }
+
+    private func applyMarkedTextAttributes(to text: NSMutableAttributedString, in range: NSRange) {
+        guard let presentation = attributedMarkedText else { return }
+        let intersection = NSIntersectionRange(range, presentation.range)
+        guard intersection.length > 0 else { return }
+        let local = NSRange(location: intersection.location - presentation.range.location, length: intersection.length)
+        presentation.text.enumerateAttributes(in: local) { attributes, run, _ in
+            let target = NSRange(location: presentation.range.location + run.location - range.location, length: run.length)
+            var currentAttributes = attributes
+            // UIKit may echo the typing defaults returned by textStyling. Keep
+            // those defaults current if the editor theme changes during input,
+            // while preserving distinct prediction and IME decoration colors.
+            if attributes[.font] as? UIFont == presentation.baseFont {
+                currentAttributes[.font] = theme.font
+            }
+            if attributes[.foregroundColor] as? UIColor == presentation.baseColor {
+                currentAttributes[.foregroundColor] = theme.textColor
+            }
+            text.addAttributes(currentAttributes, range: target)
+        }
     }
 
     func unmarkText() {
         let hadMarkedText = markedRange != nil
+        if let markedRange { finishMarkedTextUndo(in: markedRange) }
         inputDelegate?.selectionWillChange(self)
         markedRange = nil
         inputDelegate?.selectionDidChange(self)
@@ -2153,6 +2391,10 @@ extension TextInputView: LineControllerStorageDelegate {
 
 // MARK: - LineControllerDelegate
 extension TextInputView: LineControllerDelegate {
+    func lineController(_ controller: LineController, applyMarkedTextAttributesTo text: NSMutableAttributedString) {
+        applyMarkedTextAttributes(to: text, in: NSRange(location: controller.line.location, length: text.length))
+    }
+
     func lineSyntaxHighlighter(for lineController: LineController) -> LineSyntaxHighlighter? {
         languageMode.createLineSyntaxHighlighter()
     }
@@ -2173,15 +2415,38 @@ extension TextInputView: LayoutManagerDelegate {
 // MARK: - IndentControllerDelegate
 extension TextInputView: IndentControllerDelegate {
     func indentController(_ controller: IndentController, shouldInsert text: String, in range: NSRange) -> Bool {
-        replaceText(in: range, with: text)
+        guard isInsertingLogicalNewline else { return replaceText(in: range, with: text) }
+        let version = textMutationVersion
+        let selectionRevision = selectionGeneration
+        let compositionRevision = compositionGeneration
+        var installedSelectionRevision: UUID?
+        let inserted = replaceText(in: range, with: text, isStillValid: {
+            self.textMutationVersion == version && self.selectionGeneration == selectionRevision &&
+                self.compositionGeneration == compositionRevision && self.markedRange == nil
+        }, didInstallSelection: { installedSelectionRevision = self.selectionGeneration })
+        return inserted && installedSelectionRevision != nil && installedSelectionRevision == selectionGeneration &&
+            compositionGeneration == compositionRevision
     }
 
-    func indentController(_ controller: IndentController, shouldSelect range: NSRange) {
+    @discardableResult
+    func indentController(_ controller: IndentController, shouldSelect range: NSRange) -> Bool {
         let version = textMutationVersion
+        let beforeSelection = selectionGeneration
+        let beforeComposition = compositionGeneration
         inputDelegate?.selectionWillChange(self)
-        if textMutationVersion == version { selectedRange = range }
+        let canSelect = textMutationVersion == version && selectionGeneration == beforeSelection &&
+            compositionGeneration == beforeComposition
+        var expectedSelection = selectionGeneration
+        if canSelect, _selectedRange != range {
+            _selectedRange = range
+            expectedSelection = selectionGeneration
+            delegate?.textInputViewDidChangeSelection(self)
+        }
         inputDelegate?.selectionDidChange(self)
-        resetWritingToolsUndoBaseline()
+        let current = canSelect && textMutationVersion == version && selectionGeneration == expectedSelection &&
+            compositionGeneration == beforeComposition
+        if current { resetWritingToolsUndoBaseline() }
+        return current
     }
 
     func indentControllerDidUpdateTabWidth(_ controller: IndentController) {

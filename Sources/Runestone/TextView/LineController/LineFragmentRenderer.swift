@@ -1,4 +1,5 @@
 import CoreText
+import RunestoneEngine
 import UIKit
 
 protocol LineFragmentRendererDelegate: AnyObject {
@@ -44,62 +45,17 @@ final class LineFragmentRenderer {
 
     /// A horizontally scrolled viewport can cover disjoint logical ranges in bidirectional text.
     func visibleCharacterRanges(in horizontalRange: ClosedRange<CGFloat>) -> [NSRange] {
-        Self.visibleCharacterRanges(in: horizontalRange, lineFragment: lineFragment)
+        geometry.visibleCharacterRanges(in: horizontalRange)
     }
 
     static func visibleCharacterRanges(in horizontalRange: ClosedRange<CGFloat>, lineFragment: LineFragment) -> [NSRange] {
-        let runs = CTLineGetGlyphRuns(lineFragment.line) as? [CTRun] ?? []
-        return runs.compactMap { run in
-            guard let bounds = horizontalBounds(of: run), bounds.overlaps(horizontalRange) else {
-                return nil
-            }
-            let stringRange = CTRunGetStringRange(run)
-            let runRange = NSRange(location: stringRange.location, length: stringRange.length)
-            let isRightToLeft = CTRunGetStatus(run).contains(.rightToLeft)
-            let startIndex = horizontalRange.lowerBound <= bounds.lowerBound
-                ? (isRightToLeft ? runRange.upperBound : runRange.lowerBound)
-                : CTLineGetStringIndexForPosition(lineFragment.line, CGPoint(x: horizontalRange.lowerBound, y: 0))
-            let endIndex = horizontalRange.upperBound >= bounds.upperBound
-                ? (isRightToLeft ? runRange.lowerBound : runRange.upperBound)
-                : CTLineGetStringIndexForPosition(lineFragment.line, CGPoint(x: horizontalRange.upperBound, y: 0))
-            let lowerBound = max(runRange.lowerBound, min(startIndex, endIndex))
-            let upperBound = min(runRange.upperBound, max(startIndex, endIndex) + 1)
-            guard lowerBound < upperBound else {
-                return nil
-            }
-            return NSIntersectionRange(NSRange(location: lowerBound, length: upperBound - lowerBound), lineFragment.visibleRange)
-        }
+        CoreTextLineGeometry(line: lineFragment.line, visibleRange: lineFragment.visibleRange)
+            .visibleCharacterRanges(in: horizontalRange)
     }
 
     /// Split at directional runs so a logical word never underlines unrelated text in a bidirectional line.
     func spellingUnderlineSegments(in range: NSRange) -> [ClosedRange<CGFloat>] {
-        let visibleRange = NSIntersectionRange(range, lineFragment.visibleRange)
-        guard visibleRange.length > 0 else {
-            return []
-        }
-        let runs = CTLineGetGlyphRuns(lineFragment.line) as? [CTRun] ?? []
-        return runs.compactMap { run in
-            let stringRange = CTRunGetStringRange(run)
-            let runRange = NSRange(location: stringRange.location, length: stringRange.length)
-            let intersection = NSIntersectionRange(visibleRange, runRange)
-            guard intersection.length > 0, let bounds = Self.horizontalBounds(of: run) else {
-                return nil
-            }
-            let runMinX = bounds.lowerBound
-            let runMaxX = bounds.upperBound
-            let isRightToLeft = CTRunGetStatus(run).contains(.rightToLeft)
-            // At a directional boundary Core Text's primary caret can belong to the adjacent run.
-            // Use this run's edges at its boundaries, and caret offsets only inside the run.
-            let startX = intersection.lowerBound == runRange.lowerBound
-                ? (isRightToLeft ? runMaxX : runMinX)
-                : CTLineGetOffsetForStringIndex(lineFragment.line, intersection.lowerBound, nil)
-            let endX = intersection.upperBound == runRange.upperBound
-                ? (isRightToLeft ? runMinX : runMaxX)
-                : CTLineGetOffsetForStringIndex(lineFragment.line, intersection.upperBound, nil)
-            let minX = max(runMinX, min(startX, endX))
-            let maxX = min(runMaxX, max(startX, endX))
-            return minX < maxX ? minX ... maxX : nil
-        }
+        geometry.horizontalSegments(for: range)
     }
 }
 
@@ -112,50 +68,21 @@ private extension LineFragmentRenderer {
         defer { context.restoreGState() }
         for run in CTLineGetGlyphRuns(lineFragment.line) as? [CTRun] ?? [] {
             let attributes = CTRunGetAttributes(run) as NSDictionary
-            guard let color = attributes[NSAttributedString.Key.tokenBackgroundColor] as? UIColor else {
+            guard let color = (attributes[NSAttributedString.Key.backgroundColor] as? UIColor)
+                ?? (attributes[TokenBackgroundMapping.attributeKey] as? UIColor) else {
                 continue
             }
-            let count = CTRunGetGlyphCount(run)
-            guard count > 0 else {
-                continue
-            }
-            var positions = [CGPoint](repeating: .zero, count: count)
-            var advances = [CGSize](repeating: .zero, count: count)
-            CTRunGetPositions(run, CFRange(location: 0, length: 0), &positions)
-            CTRunGetAdvances(run, CFRange(location: 0, length: 0), &advances)
-            var minX = CGFloat.greatestFiniteMagnitude
-            var maxX = -CGFloat.greatestFiniteMagnitude
-            for index in 0 ..< count {
-                let start = positions[index].x
-                let end = start + advances[index].width
-                minX = min(minX, min(start, end))
-                maxX = max(maxX, max(start, end))
-            }
-            guard maxX > minX else {
+            guard let bounds = CoreTextRunGeometry.horizontalBounds(of: run) else {
                 continue
             }
             context.setFillColor(color.cgColor)
-            context.fill(CGRect(x: minX, y: 0, width: maxX - minX, height: lineFragment.scaledSize.height))
+            context.fill(CGRect(x: bounds.lowerBound, y: 0, width: bounds.upperBound - bounds.lowerBound,
+                                height: lineFragment.scaledSize.height))
         }
     }
 
-    private static func horizontalBounds(of run: CTRun) -> ClosedRange<CGFloat>? {
-        let count = CTRunGetGlyphCount(run)
-        guard count > 0 else {
-            return nil
-        }
-        // Read only the edges, even when an unwrapped line contains thousands of glyphs.
-        var firstPosition: CGPoint = .zero
-        var lastPosition: CGPoint = .zero
-        var firstAdvance: CGSize = .zero
-        var lastAdvance: CGSize = .zero
-        CTRunGetPositions(run, CFRange(location: 0, length: 1), &firstPosition)
-        CTRunGetPositions(run, CFRange(location: count - 1, length: 1), &lastPosition)
-        CTRunGetAdvances(run, CFRange(location: 0, length: 1), &firstAdvance)
-        CTRunGetAdvances(run, CFRange(location: count - 1, length: 1), &lastAdvance)
-        let minX = min(firstPosition.x, lastPosition.x)
-        let maxX = max(firstPosition.x + firstAdvance.width, lastPosition.x + lastAdvance.width)
-        return minX ... maxX
+    private var geometry: CoreTextLineGeometry {
+        CoreTextLineGeometry(line: lineFragment.line, visibleRange: lineFragment.visibleRange)
     }
 
     private func drawSpellingUnderlines(to context: CGContext) {
@@ -167,8 +94,7 @@ private extension LineFragmentRenderer {
         context.setLineWidth(1.5)
         context.setLineCap(.round)
         context.setLineDash(phase: 0, lengths: [0, 3])
-        let baseline = lineFragment.scaledSize.height - lineFragment.descent
-            - (lineFragment.scaledSize.height - lineFragment.baseSize.height) / 2
+        let baseline = lineFragment.verticalGeometry.topDownBaseline
         let underlineY = min(baseline + max(1.5, lineFragment.descent / 2), lineFragment.scaledSize.height - 1)
         for range in misspelledRanges {
             for segment in spellingUnderlineSegments(in: range) {
@@ -307,7 +233,7 @@ extension LineFragmentRenderer {
         context.textMatrix = .identity
         context.translateBy(x: 0, y: lineFragment.scaledSize.height)
         context.scaleBy(x: 1, y: -1)
-        let yPosition = lineFragment.descent + (lineFragment.scaledSize.height - lineFragment.baseSize.height) / 2
+        let yPosition = lineFragment.verticalGeometry.coreTextBaseline
         context.textPosition = CGPoint(x: 0, y: yPosition)
         if let foregroundColor {
             drawLine(to: context, foregroundColor: foregroundColor, baseline: yPosition)
