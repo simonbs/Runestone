@@ -1,0 +1,6 @@
+import RunestoneEngine
+
+typealias LineTypesetterRun = RunestoneEngine.LineTypesetterRun
+typealias PreparedLineTypesetterInput = RunestoneEngine.PreparedLineTypesetterInput
+typealias LineTypesetterPreparation = RunestoneEngine.LineTypesetterPreparation
+typealias DefaultLineTypesetterPreparation = RunestoneEngine.DefaultLineTypesetterPreparation

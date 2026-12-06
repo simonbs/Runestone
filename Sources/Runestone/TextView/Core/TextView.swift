@@ -81,6 +81,13 @@ open class TextView: UIScrollView {
             textInputView.autocorrectionType = newValue
         }
     }
+    /// Whether to allow UIKit's native inline predictions, subject to the system keyboard settings.
+    /// The default is false. UIKit manages prediction generation and acceptance.
+    public var isInlinePredictionEnabled: Bool {
+        get { textInputView.isInlinePredictionEnabled }
+        set { textInputView.isInlinePredictionEnabled = newValue }
+    }
+
     /// The autocapitalization style for the text view.
     public var autocapitalizationType: UITextAutocapitalizationType {
         get {
@@ -270,6 +277,12 @@ open class TextView: UIScrollView {
     }
 #endif
 
+    /// Draws a filled character cell at the insertion point instead of a vertical bar.
+    public var usesBlockCaret: Bool {
+        get { textInputView.usesBlockCaret }
+        set { textInputView.usesBlockCaret = newValue }
+    }
+
     /// Returns the undo manager used by the text view.
     override public var undoManager: UndoManager? {
         textInputView.undoManager
@@ -277,10 +290,10 @@ open class TextView: UIScrollView {
     /// The color of the insertion point. This can be used to control the color of the caret.
     public var insertionPointColor: UIColor {
         get {
-            textInputView.insertionPointColor
+            textInputView.configuredInsertionPointColor
         }
         set {
-            textInputView.insertionPointColor = newValue
+            textInputView.configuredInsertionPointColor = newValue
         }
     }
     /// The color of the selection bar. It is most common to set this to the same color as the color used for the insertion point.
@@ -725,11 +738,13 @@ open class TextView: UIScrollView {
             }
         }
     }
-    /// Line endings to use when inserting a line break.
+    /// The configured line ending used by line-based editing operations that
+    /// need to synthesize a delimiter, such as moving lines. Defaults to LF.
     ///
-    /// The value only affects new line breaks inserted in the text view and changing this value does not change the line endings of the text in the text view. Defaults to Unix (LF).
-    ///
-    /// The TextView will only update the line endings when text is modified through an external event, such as when the user typing on the keyboard, when the user is replacing selected text, and when pasting text into the text view. In all other cases, you should make sure that the text provided to the text view uses the desired line endings. This includes when calling ``TextView/setState(_:addUndoAction:)`` and ``TextView/replaceText(in:)``.
+    /// Changing this value does not modify existing text or normalize inserted,
+    /// pasted, marked, or replacement text. An explicitly identified logical
+    /// newline uses the surrounding document context instead; see
+    /// ``TextView/insertLogicalNewline()``.
     public var lineEndings: LineEnding {
         get {
             textInputView.lineEndings
@@ -955,8 +970,26 @@ open class TextView: UIScrollView {
     /// - Parameter text: A string to insert.
     open func insertText(_ text: String) {
         textInputView.inputDelegate?.selectionWillChange(textInputView)
-        textInputView.insertText(text)
+        textInputView.insertText(text, fromKeyboard: false)
         textInputView.inputDelegate?.selectionDidChange(textInputView)
+    }
+
+    /// Inserts one logical newline at the current selection using the
+    /// surrounding line-ending style, or the predominant document style when
+    /// the surrounding styles differ. An empty document or a tie falls back
+    /// to LF. Preserves existing text and registers the usual undo operation.
+    ///
+    /// Call this only when the input source identifies a newline command.
+    /// Generic inserted text, including a standalone LF, is preserved literally.
+    /// Returns false when there is no valid selection, a composition is active,
+    /// or the edit is rejected. A delegate can handle the command itself and
+    /// reject the default edit, so false does not authorize replay or fallback.
+    @discardableResult
+    public func insertLogicalNewline() -> Bool {
+        textInputView.inputDelegate?.selectionWillChange(textInputView)
+        let inserted = textInputView.insertLogicalNewline()
+        textInputView.inputDelegate?.selectionDidChange(textInputView)
+        return inserted
     }
 
     /// Replaces the text that is in the specified range.
@@ -1368,7 +1401,7 @@ private extension TextView {
             return false
         }
         if selectedRange.length == 0 {
-            textInputView.insertText(characterPair.leading + characterPair.trailing)
+            textInputView.insertText(characterPair.leading + characterPair.trailing, fromKeyboard: false)
             textInputView.selectedRange = NSRange(location: range.location + characterPair.leading.count, length: 0)
             return true
         } else if let text = textInputView.text(in: selectedRange) {

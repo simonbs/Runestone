@@ -238,6 +238,11 @@ final class LayoutManager {
             return 10_000
         }
     }
+    var usesAttributedMarkedText = false {
+        didSet {
+            if usesAttributedMarkedText != oldValue { updateMarkedTextOnVisibleLines() }
+        }
+    }
     var markedRange: NSRange? {
         didSet {
             if markedRange != oldValue {
@@ -548,8 +553,14 @@ extension LayoutManager {
             let height = (realEndLine.yPosition + realEndLine.data.lineHeight) - minY
             return CGRect(x: 0, y: textContainerInset.top + minY, width: scrollViewWidth, height: height)
         case .lineFragment:
-            let startCaretRect = caretRectService.caretRect(at: selectedRange.lowerBound, allowMovingCaretToNextLineFragment: false)
-            let endCaretRect = caretRectService.caretRect(at: selectedRange.upperBound, allowMovingCaretToNextLineFragment: false)
+            if selectedRange.length == 0, startLine.data.totalLength == 0 {
+                // An empty final row has no text fragment. Use its indexed geometry.
+                return CGRect(x: 0, y: textContainerInset.top + startLine.yPosition,
+                              width: scrollViewWidth, height: startLine.data.lineHeight)
+            }
+            let startCaretRect = caretRectService.caretRect(at: selectedRange.lowerBound, allowMovingCaretToNextLineFragment: true)
+            let endCaretRect = selectedRange.length == 0 ? startCaretRect
+                : caretRectService.caretRect(at: selectedRange.upperBound, allowMovingCaretToNextLineFragment: false)
             let startLineFragmentHeight = startCaretRect.height * lineHeightMultiplier
             let endLineFragmentHeight = endCaretRect.height * lineHeightMultiplier
             let minY = startCaretRect.minY - (startLineFragmentHeight - startCaretRect.height) / 2
@@ -685,7 +696,7 @@ extension LayoutManager {
                 maxY = lineFragmentFrame.maxY
             }
             // The line fragments have now been created and we can set the marked and highlighted ranges on them.
-            if let markedRange = markedRange {
+            if let markedRange = markedRange, !usesAttributedMarkedText {
                 let lineRange = NSRange(location: lineController.line.location, length: lineController.line.data.totalLength)
                 let localMarkedRange = markedRange.local(to: lineRange)
                 lineController.setMarkedTextOnLineFragments(localMarkedRange)
@@ -732,14 +743,8 @@ extension LayoutManager {
         let lineController = lineControllerStorage.getOrCreateLineController(for: line)
         let fontLineHeight = theme.lineNumberFont.lineHeight
         let xPosition = safeAreaInsets.left + gutterWidthService.gutterLeadingPadding
-        var yPosition = textContainerInset.top + line.yPosition
-        if lineController.numberOfLineFragments > 1 {
-            // There are more than one line fragments, so we align the line number at the top.
-            yPosition += (fontLineHeight * lineHeightMultiplier - fontLineHeight) / 2
-        } else {
-            // There's a single line fragment, so we center the line number in the height of the line.
-            yPosition += (lineController.lineHeight - fontLineHeight) / 2
-        }
+        let fragmentHeight = firstFragmentHeight(for: lineController)
+        let yPosition = textContainerInset.top + line.yPosition + (fragmentHeight - fontLineHeight) / 2
         lineNumberView.text = "\(line.index + 1)"
         lineNumberView.font = theme.lineNumberFont
         lineNumberView.textColor = theme.lineNumberColor
@@ -762,15 +767,17 @@ extension LayoutManager {
                          isCollapsed: collapsedFoldRows.contains(row), color: theme.lineNumberColor)
         button.toggle = { [weak self] in self?.onToggleFold?(row) }
         let lineController = lineControllerStorage.getOrCreateLineController(for: line)
-        let firstFragmentHeight = lineController.numberOfLineFragments > 0
-            ? lineController.lineFragmentNode(atIndex: 0).data.lineFragment?.scaledSize.height
-            : nil
         button.chevronSize = CGSize(width: gutterWidthService.foldingWidth,
-                                    height: firstFragmentHeight ?? theme.font.totalLineHeight * lineHeightMultiplier)
+                                    height: firstFragmentHeight(for: lineController))
         let totalGutterWidth = safeAreaInsets.left + gutterWidthService.gutterWidth
         button.frame = CGRect(x: 0,
                               y: textContainerInset.top + line.yPosition,
                               width: totalGutterWidth, height: lineController.lineHeight)
+    }
+
+    private func firstFragmentHeight(for controller: LineController) -> CGFloat {
+        guard controller.numberOfLineFragments > 0 else { return controller.lineHeight }
+        return controller.lineFragmentNode(atIndex: 0).data.lineFragment?.scaledSize.height ?? controller.lineHeight
     }
 
     private func layoutLineFragmentView(for lineFragmentController: LineFragmentController,
@@ -803,6 +810,11 @@ extension LayoutManager {
             } else {
                 lineNumberView.textColor = theme.lineNumberColor
             }
+        }
+        for button in foldingButtonReuseQueue.visibleViews.values {
+            let y = button.frame.minY + button.chevronSize.height / 2
+            let isInSelection = isSelectionVisible && isEditing && selectionFrame.minY <= y && y <= selectionFrame.maxY
+            button.tintColor = isInSelection ? theme.selectedLinesLineNumberColor : theme.lineNumberColor
         }
     }
 
@@ -854,7 +866,7 @@ private extension LayoutManager {
     private func updateMarkedTextOnVisibleLines() {
         for lineID in visibleLineIDs {
             if let lineController = lineControllerStorage[lineID] {
-                if let markedRange = markedRange {
+                if let markedRange = markedRange, !usesAttributedMarkedText {
                     let lineRange = NSRange(location: lineController.line.location, length: lineController.line.data.totalLength)
                     let localMarkedRange = markedRange.local(to: lineRange)
                     lineController.setMarkedTextOnLineFragments(localMarkedRange)
@@ -996,7 +1008,11 @@ extension LayoutManager {
             linesContainerView.layer.mask = nil
             return
         }
+        #if os(visionOS)
+        let scale = max(textInputView?.traitCollection.displayScale ?? 1, 1)
+        #else
         let scale = textInputView?.window?.screen.scale ?? UIScreen.main.scale
+        #endif
         var path = CGPath(rect: linesContainerView.bounds, transform: nil)
         for range in writingToolsHiddenRanges {
             for rect in writingToolsTextRects(in: range) {
