@@ -306,8 +306,15 @@ final class PreparedInputContextConnection {
     }
 
     fileprivate func replaceTextCheckingRange(_ range: NSRange, with value: NSAttributedString) {
-        guard !view.isWritingToolsActive, replaceForTextFinder(range, with: value.string) else { return }
-        textCheckingController?.didChangeText(in: range)
+        guard !view.isWritingToolsActive, let state = textFinderState,
+              range.location >= 0, range.location <= state.utf16Length,
+              range.length >= 0, range.length <= state.utf16Length - range.location else { return }
+        let replacement = RunestoneInputTextReplacement(range: range, length: value.length)
+        let edit = RunestoneHostEdit(replacementRange: range, replacementText: value.string,
+                                     selectedRange: replacement.rebasingSelection(state.selection))
+        guard applyHostEdit(edit, undoBehavior: .automaticCorrection) else { return }
+        textCheckingController?.didChangeText(in: NSRange(location: range.location, length: value.length))
+        textCheckingController?.didChangeSelectedRange()
     }
 
     fileprivate func selectTextCheckingRange(_ range: NSRange) {
@@ -666,9 +673,8 @@ final class PreparedInputContextConnection {
     }
 
     fileprivate func unmarkText() {
-        let typedThroughPrediction = isPresentingInlinePrediction && inlinePredictionRange == nil
         inlinePredictionRange = nil
-        mutate(operation: .unmarkText) { $0.unmarkTextReporting(typedThroughPrediction: typedThroughPrediction) }
+        mutate(operation: .unmarkText) { $0.unmarkTextReporting() }
     }
 
     private func requestInlinePrediction(at caret: Int, tag: Int) {

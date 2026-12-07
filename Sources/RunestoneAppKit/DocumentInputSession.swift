@@ -36,7 +36,6 @@ final class DocumentInputSession {
         case typing
         case deletion
         case automaticCorrection
-        case typedThroughPrediction
     }
 
     struct PreparedChange {
@@ -73,24 +72,6 @@ final class DocumentInputSession {
         var baselineRange: NSRange {
             NSRange(location: editedRange.location,
                     length: baseline.length - (candidate.length - editedRange.length))
-        }
-
-        // AppKit includes previously typed text at the beginning of a prediction's marked range.
-        // If that prefix survived unchanged, only the addition at the original caret belongs to undo.
-        func typingInsertion(in committed: NSAttributedString, range: NSRange, selectionAfter: NSRange) -> NSRange? {
-            let replaced = baselineRange
-            let caret = selection.range
-            guard caret.length == 0, replaced.upperBound == caret.location, range.location == replaced.location,
-                  range.length > replaced.length, selectionAfter == NSRange(location: range.upperBound, length: 0) else { return nil }
-            let previousText = baseline.string as NSString
-            let committedText = committed.string as NSString
-            let hasSamePrefix = (0..<replaced.length).allSatisfy { offset in
-                previousText.character(at: replaced.location + offset) == committedText.character(at: range.location + offset)
-            }
-            guard hasSamePrefix else {
-                return nil
-            }
-            return caret
         }
     }
 
@@ -190,7 +171,10 @@ final class DocumentInputSession {
     /// The caller owns the document reservation and has quiesced all input
     /// clients. No accepted-change callback, canonical write or undo occurs.
     @discardableResult
-    func adoptCanonicalSnapshot(_ content: NSAttributedString, revision: UUID, selection: NSRange? = nil) -> Bool {
+    func adoptCanonicalSnapshot(
+        _ content: NSAttributedString, revision: UUID, selection: NSRange? = nil,
+        rebaseSelection: (NSRange, UUID) -> NSRange? = { _, _ in nil }
+    ) -> Bool {
         guard prepareChange != nil, let documentRevision = documentRevision,
               documentRevision() == revision, let authority = mutationAuthority,
               !isApplyingChange,
@@ -212,7 +196,13 @@ final class DocumentInputSession {
             installedDocumentRevision != revision && PreparedInputCommandInterpreter.isValidSelectionRange(range, in: content.string as NSString)
                 ? range : nil
         }
-        let restoredSelection = historySelection ?? (mayPreserve ? candidate : NSRange(location: 0, length: 0))
+        let rebased = installedDocumentRevision.flatMap { previous in
+            previous != revision && historySelection == nil && contentMatches
+                ? rebaseSelection(candidate, previous) : nil
+        }.flatMap { range in
+            PreparedInputCommandInterpreter.isValidSelectionRange(range, in: content.string as NSString) ? range : nil
+        }
+        let restoredSelection = historySelection ?? rebased ?? (mayPreserve ? candidate : NSRange(location: 0, length: 0))
         guard documentRevision() == revision else { return false }
         let replacement = CanonicalInputReplacement.difference(from: view.content, to: content)
         guard view.replaceContentReturningRevision(in: replacement.range, with: replacement.content, permit: mutationPermit,
@@ -325,14 +315,13 @@ final class DocumentInputSession {
 
     /// Finalizes a prepared composition; otherwise clears its marked state.
     @discardableResult
-    func unmarkText(typedThroughPrediction: Bool = false) -> Bool {
+    func unmarkText() -> Bool {
         guard isCurrent else { return false }
         if let composition = composition {
             let range = storedMarkedRange ?? NSRange(location: storedSelection.location, length: 0)
             let clean = composition.candidate.attributedSubstring(from: range)
             return apply(range: range, replacement: clean, selection: storedSelection,
-                         marked: nil, kind: .compositionCommit,
-                         undoBehavior: typedThroughPrediction ? .typedThroughPrediction : .standalone)
+                         marked: nil, kind: .compositionCommit)
         }
         if storedMarkedRange != nil {
             storedMarkedRange = nil
@@ -347,6 +336,19 @@ final class DocumentInputSession {
 
     private var contentMatches: Bool {
         mutationAuthority != nil && view.contentRevision == expectedRevision && view.permitsMutation(with: mutationPermit)
+    }
+
+    /// Marked text can include a typed prefix, such as the "d" of an inline prediction.
+    /// Keep that prefix outside the history change only when it is identical and the rest extends the caret.
+    private static func compositionHistoryEdit(
+        before: NSString, replacing old: NSRange, after: NSString, committed new: NSRange, selectionBefore: NSRange
+    ) -> RunestoneInputTextReplacement {
+        let caret = selectionBefore.location
+        if selectionBefore.length == 0, old.upperBound == caret, new.length > old.length,
+           (0..<old.length).allSatisfy({ before.character(at: old.location + $0) == after.character(at: new.location + $0) }) {
+            return RunestoneInputTextReplacement(range: NSRange(location: caret, length: 0), length: new.length - old.length)
+        }
+        return RunestoneInputTextReplacement(range: old, length: new.length)
     }
 
     private func resolvedReplacementRange(_ requested: NSRange) -> NSRange {
@@ -461,7 +463,8 @@ final class DocumentInputSession {
         var viewReplacement = replacement
         var prepared: PreparedChange?
         var changesCanonicalText = false
-        var predictionInsertion: NSRange?
+        var committedEdit = RunestoneInputTextReplacement(range: range, length: replacement.length)
+        var historyBehavior = undoBehavior
         if case .compositionCommit = kind {
             guard let baseline = composition, let prepareChange = prepareChange,
                   compositionIsCurrent(baseline) else { return false }
@@ -488,9 +491,12 @@ final class DocumentInputSession {
             viewRange = NSUnionRange(baseline.editedRange, range)
             let committedRange = NSRange(location: viewRange.location, length: viewRange.length - range.length + replacement.length)
             viewReplacement = candidate.attributedSubstring(from: committedRange)
-            if undoBehavior == .typedThroughPrediction {
-                predictionInsertion = baseline.typingInsertion(in: candidate, range: committedRange, selectionAfter: selection)
-            }
+            let originalRange = NSRange(location: viewRange.location, length: viewRange.length + baseline.baseline.length - baseline.candidate.length)
+            committedEdit = Self.compositionHistoryEdit(
+                before: baseline.baseline.string as NSString, replacing: originalRange,
+                after: candidate.string as NSString, committed: committedRange, selectionBefore: baseline.selection.range
+            )
+            historyBehavior = selection == NSRange(location: committedRange.upperBound, length: 0) ? .typing : .deletion
         }
         let previous = view.attributedContent(in: viewRange)
         let didChange = !previous.isEqual(to: viewReplacement)
@@ -556,14 +562,13 @@ final class DocumentInputSession {
         }
         if changesCanonicalText {
             let selectionBefore = previousComposition?.selection.range ?? oldSelection.range
-            let behavior = predictionInsertion != nil ? .typing : (previousComposition == nil ? undoBehavior : .standalone)
-            let replacementRange = predictionInsertion ?? previousComposition?.baselineRange ?? range
-            let redoSelection = behavior == .automaticCorrection
+            let redoSelection = historyBehavior == .automaticCorrection
                 ? NSRange(location: range.location + replacement.length, length: 0) : selection
             prepared?.recordHistory?(RunestoneInputHistoryEdit(
-                replacementRange: replacementRange, selectionBefore: selectionBefore, selectionAfter: selection,
-                undoSelection: behavior == .standalone ? selectionBefore : replacementRange,
-                redoSelection: redoSelection, coalescesTyping: behavior == .typing
+                replacementRange: committedEdit.range, replacementLength: committedEdit.length,
+                selectionBefore: selectionBefore, selectionAfter: selection,
+                undoSelection: historyBehavior == .standalone ? selectionBefore : committedEdit.range,
+                redoSelection: redoSelection, coalescesTyping: historyBehavior == .typing
             ))
         }
         prepared?.finish()

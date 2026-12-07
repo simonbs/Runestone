@@ -8,23 +8,30 @@ enum CanonicalInputReplacement {
         -> (range: NSRange, content: NSAttributedString) {
         let old = current.string as NSString
         let new = canonical.string as NSString
+        let edit = difference(from: old, to: new) { limit, backwards in
+            let starts = backwards ? (old.length - 1, new.length - 1) : (0, 0)
+            return matchingAttributes(current, canonical, starts: starts, limit: limit, backwards: backwards)
+        }
+        return (edit.range, canonical.attributedSubstring(from: NSRange(location: edit.range.location, length: edit.length)))
+    }
+
+    static func difference(from old: NSString, to new: NSString, matchingAttributes: (Int, Bool) -> Int = { limit, _ in limit })
+        -> RunestoneInputTextReplacement {
         let sharedLength = min(old.length, new.length)
         var prefix = 0
         while prefix < sharedLength, old.character(at: prefix) == new.character(at: prefix) { prefix += 1 }
-        prefix = matchingAttributes(current, canonical, starts: (0, 0), limit: prefix, backwards: false)
+        prefix = matchingAttributes(prefix, false)
         while prefix > 0 && (!isScalarBoundary(prefix, in: old) || !isScalarBoundary(prefix, in: new)) { prefix -= 1 }
 
         var suffix = 0
         while suffix < sharedLength - prefix,
               old.character(at: old.length - suffix - 1) == new.character(at: new.length - suffix - 1) { suffix += 1 }
-        suffix = matchingAttributes(current, canonical, starts: (old.length - 1, new.length - 1),
-                                    limit: suffix, backwards: true)
+        suffix = matchingAttributes(suffix, true)
         while suffix > 0 && (!isScalarBoundary(old.length - suffix, in: old) ||
                              !isScalarBoundary(new.length - suffix, in: new)) { suffix -= 1 }
 
         let oldRange = NSRange(location: prefix, length: old.length - prefix - suffix)
-        let newRange = NSRange(location: prefix, length: new.length - prefix - suffix)
-        return (oldRange, canonical.attributedSubstring(from: newRange))
+        return RunestoneInputTextReplacement(range: oldRange, length: new.length - prefix - suffix)
     }
 
     private static func isScalarBoundary(_ offset: Int, in text: NSString) -> Bool {

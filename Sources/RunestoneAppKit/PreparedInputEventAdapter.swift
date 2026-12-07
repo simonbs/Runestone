@@ -27,11 +27,14 @@ final class PreparedInputEventAdapter {
         let snapshot: NSAttributedString
         let revision: UUID
         let selection: NSRange?
+        let rebaseSelection: (NSRange, UUID) -> NSRange?
         let close: () -> Void
-        init(snapshot: NSAttributedString, revision: UUID, selection: NSRange? = nil, close: @escaping () -> Void) {
+        init(snapshot: NSAttributedString, revision: UUID, selection: NSRange? = nil,
+             rebaseSelection: @escaping (NSRange, UUID) -> NSRange? = { _, _ in nil }, close: @escaping () -> Void) {
             self.snapshot = NSAttributedString(attributedString: snapshot)
             self.revision = revision
             self.selection = selection
+            self.rebaseSelection = rebaseSelection
             self.close = close
         }
     }
@@ -501,9 +504,7 @@ final class PreparedInputEventAdapter {
     @discardableResult
     func unmarkText() -> Outcome { unmarkTextReporting().outcome }
 
-    func unmarkTextReporting(typedThroughPrediction: Bool = false) -> InputAttempt {
-        perform { $0.unmarkText(typedThroughPrediction: typedThroughPrediction) }
-    }
+    func unmarkTextReporting() -> InputAttempt { perform { $0.unmarkText() } }
 
     /// The host must first discard its input context's conversion session.
     /// A stale composition cannot be restored and requires reconstruction.
@@ -821,7 +822,8 @@ final class PreparedInputEventAdapter {
         }
         let revision = lease.revision
         let adopted = !nestedMutationRejected && documentRevision() == revision &&
-            session.adoptCanonicalSnapshot(lease.snapshot, revision: revision, selection: lease.selection)
+            session.adoptCanonicalSnapshot(lease.snapshot, revision: revision, selection: lease.selection,
+                                           rebaseSelection: lease.rebaseSelection)
         lease.close()
         let current = documentRevision() == revision && session.installedRevisionForInput == revision
         guard adopted, current, !nestedMutationRejected, !session.hasDocumentConflict else {

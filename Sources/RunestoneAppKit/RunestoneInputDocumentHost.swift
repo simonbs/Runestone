@@ -12,6 +12,7 @@ public enum RunestoneInputReconciliationPhase {
 /// Selection and edit geometry of a committed input change. Ranges use UTF-16.
 public struct RunestoneInputHistoryEdit {
     public let replacementRange: NSRange
+    public let replacementLength: Int
     public let selectionBefore: NSRange
     public let selectionAfter: NSRange
     public let undoSelection: NSRange
@@ -87,6 +88,10 @@ public protocol RunestoneInputReconstructionReservation: AnyObject {
 
     /// The selection associated with this revision for the given view, if any.
     func selection(for source: ReadOnlyDocumentView) -> NSRange?
+
+    /// Map an editor's selection from an earlier revision of this document.
+    /// This read must not call out. Return nil when the intervening edits are unknown.
+    func rebaseSelection(_ selection: NSRange, from revision: UUID) -> NSRange?
     /// Release the document gate synchronously and exactly once. The framework
     /// reports this gate release to its own view synchronizer.
     func close()
@@ -94,6 +99,7 @@ public protocol RunestoneInputReconstructionReservation: AnyObject {
 
 public extension RunestoneInputReconstructionReservation {
     func selection(for source: ReadOnlyDocumentView) -> NSRange? { nil }
+    func rebaseSelection(_ selection: NSRange, from revision: UUID) -> NSRange? { nil }
 }
 
 public enum RunestoneInputReconstructionStart {

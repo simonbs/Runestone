@@ -54,6 +54,34 @@ final class PreparedInputSelectionRecoveryTests: XCTestCase {
         XCTAssertTrue(fixture.adapter.disconnectAfterQuiescing())
     }
 
+    func testPassiveViewRebasesSelectionAcrossRepeatedTextEditsAndUndo() throws {
+        let fixture = try SelectionRecoveryFixture("012aaaa56789")
+        let initial = fixture.owner.revision
+        XCTAssertEqual(fixture.adapter.setSelection(NSRange(location: 3, length: 2)), .processed)
+
+        let inserted = RunestoneInputTextReplacement(range: NSRange(location: 3, length: 0), length: 2)
+        let deleted = RunestoneInputTextReplacement(range: NSRange(location: 6, length: 3), length: 0)
+        fixture.owner.snapshot = NSAttributedString(string: "012aaa56789")
+        fixture.owner.revision = UUID()
+        fixture.owner.rebaseSelection = { range, revision in
+            XCTAssertEqual(revision, initial)
+            return deleted.rebasingSelection(inserted.rebasingSelection(range))
+        }
+        XCTAssertEqual(fixture.adapter.reconstructWithoutInputContext(), .processed)
+        XCTAssertEqual(fixture.adapter.selectedRangeForInput(), NSRange(location: 6, length: 0))
+
+        let edited = fixture.owner.revision
+        fixture.owner.snapshot = NSAttributedString(string: "012aaaa56789")
+        fixture.owner.revision = UUID()
+        fixture.owner.rebaseSelection = { range, revision in
+            XCTAssertEqual(revision, edited)
+            return inserted.inverse.rebasingSelection(deleted.inverse.rebasingSelection(range))
+        }
+        XCTAssertEqual(fixture.adapter.reconstructWithoutInputContext(), .processed)
+        XCTAssertEqual(fixture.adapter.selectedRangeForInput(), NSRange(location: 7, length: 0))
+        XCTAssertTrue(fixture.adapter.disconnectAfterQuiescing())
+    }
+
     func testReconstructionRejectsSelectionInsideCRLFOrComposedCharacter() throws {
         for invalidOffset in [4, 6] {
             let fixture = try SelectionRecoveryFixture("A😀\r\ne\u{301}Z")
@@ -108,6 +136,7 @@ private final class SelectionRecoveryOwner {
     var revision = UUID()
     var preparations = 0
     var historySelection: NSRange?
+    var rebaseSelection: (NSRange, UUID) -> NSRange? = { _, _ in nil }
     init(_ text: String) { snapshot = NSAttributedString(string: text) }
 }
 
@@ -123,7 +152,8 @@ private final class SelectionRecoveryFixture {
             initialRevision: owner.revision, documentRevision: { owner.revision }, typingAttributes: { [:] },
             beginEvent: { _ in .reserved(.init(prepare: { _ in owner.preparations += 1; return nil }, close: {})) },
             beginReconstruction: {
-                .reserved(.init(snapshot: owner.snapshot, revision: owner.revision, selection: owner.historySelection, close: {}))
+                .reserved(.init(snapshot: owner.snapshot, revision: owner.revision, selection: owner.historySelection,
+                                rebaseSelection: owner.rebaseSelection, close: {}))
             },
             requestReset: {}))
         self.owner = owner

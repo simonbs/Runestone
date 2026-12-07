@@ -162,8 +162,13 @@ final class PreparedInputResponderViewTests: XCTestCase {
         }
     }
 
-    func testTypingThroughInlinePredictionRecordsOnlyTheAddedText() throws {
-        for (confirmed, coalesces) in [("do", true), ("go", false)] {
+    func testPredictionAndIMEHistoryRecordCommittedTextAtTheTypingBoundary() throws {
+        for (committed, isPrediction, accepts, oldRange, newLength) in [
+            ("do", true, false, NSRange(location: 5, length: 0), 1),
+            ("doing", true, true, NSRange(location: 5, length: 0), 4),
+            ("d", true, false, nil, 0),
+            ("日本", false, true, NSRange(location: 4, length: 1), 2)
+        ] {
             let host = ResponderTestHost("you d")
             let queue = ResponderTestQueue()
             let attachment = try XCTUnwrap(PreparedInputDocumentAttachment.attachResponder(
@@ -174,24 +179,39 @@ final class PreparedInputResponderViewTests: XCTestCase {
             XCTAssertTrue(connection.resumeForFocus())
             let caret = NSRange(location: 5, length: 0)
             XCTAssertTrue(connection.setSelectionForTextFinder(caret))
-            connection.inlinePredictionPresenter = { _, client in
-                client.setMarkedText("doing", selectedRange: NSRange(location: 1, length: 0),
-                                     replacementRange: NSRange(location: 4, length: 1))
+            let replacePrefix = NSRange(location: 4, length: 1)
+            let implicitRange = NSRange(location: NSNotFound, length: 0)
+            let compose: (NSTextInputClient) -> Void = { client in
+                client.setMarkedText(isPrediction ? "doing" : "に", selectedRange: NSRange(location: 1, length: 0),
+                                     replacementRange: replacePrefix)
                 XCTAssertNil(host.historyEdit)
-                client.setMarkedText(confirmed, selectedRange: NSRange(location: 2, length: 0),
-                                     replacementRange: NSRange(location: 4, length: 5))
-                client.unmarkText()
+                if accepts {
+                    client.insertText(committed, replacementRange: implicitRange)
+                } else {
+                    client.setMarkedText(committed, selectedRange: NSRange(location: committed.utf16.count, length: 0),
+                                         replacementRange: implicitRange)
+                    client.unmarkText()
+                }
             }
-            connection.presentInlinePrediction([])
-            XCTAssertEqual(host.text, "you " + confirmed)
+            if isPrediction {
+                connection.inlinePredictionPresenter = { _, client in compose(client) }
+                connection.presentInlinePrediction([])
+            } else {
+                compose(try XCTUnwrap(connection.nativeTextCheckingController?.client))
+            }
+            XCTAssertEqual(host.text, "you " + committed)
+            guard let oldRange else {
+                XCTAssertNil(host.historyEdit)
+                XCTAssertEqual(host.undoCount, 0)
+                continue
+            }
             XCTAssertEqual(host.undoCount, 1)
             let edit = try XCTUnwrap(host.historyEdit)
-            XCTAssertEqual(edit.coalescesTyping, coalesces)
-            XCTAssertEqual(edit.replacementRange, coalesces ? caret : NSRange(location: 4, length: 1))
-            XCTAssertEqual(edit.selectionBefore, caret)
-            XCTAssertEqual(edit.undoSelection, caret)
-            XCTAssertEqual(edit.selectionAfter, NSRange(location: 6, length: 0))
-            XCTAssertEqual(edit.redoSelection, edit.selectionAfter)
+            XCTAssertTrue(edit.coalescesTyping)
+            XCTAssertEqual(edit.replacementRange, oldRange)
+            XCTAssertEqual(edit.replacementLength, newLength)
+            XCTAssertEqual(edit.undoSelection, oldRange)
+            XCTAssertEqual(edit.redoSelection, NSRange(location: 4 + committed.utf16.count, length: 0))
         }
     }
 
@@ -381,6 +401,31 @@ final class PreparedInputResponderViewTests: XCTestCase {
         XCTAssertEqual(connection.inputState()?.selection, NSRange(location: word.length + 2, length: 0))
         XCTAssertEqual(host.undoCount, 4)
         XCTAssertFalse(connection.revertSpellingCorrection())
+    }
+
+    func testLengthChangingCorrectionsRecordRestoredWordAndRedoCaret() throws {
+        for original in ["wrd", "woord"] {
+            let host = ResponderTestHost("a " + original + " ")
+            let queue = ResponderTestQueue()
+            let attachment = try XCTUnwrap(PreparedInputDocumentAttachment.attachResponder(
+                host: host, lifetime: host.lifetime, bridge: host.bridge,
+                makeDriver: { ResponderTestDriver($0) }, schedule: queue.enqueue))
+            defer { _ = attachment.disconnect(); queue.runAll() }
+            let connection = attachment.connection
+            XCTAssertTrue(connection.resumeForFocus())
+            XCTAssertTrue(connection.setSelectionForTextFinder(NSRange(location: host.text.utf16.count, length: 0)))
+
+            let originalWord = NSRange(location: 2, length: original.utf16.count)
+            let liveCaret = NSRange(location: 7, length: 0)
+            let client = try XCTUnwrap(connection.nativeTextCheckingController?.client)
+            client.replaceCharacters(in: originalWord, withAnnotatedString: NSAttributedString(string: "word"))
+            XCTAssertEqual(host.text, "a word ")
+            let history = try XCTUnwrap(host.historyEdit)
+            XCTAssertFalse(history.coalescesTyping)
+            XCTAssertEqual(history.undoSelection, originalWord)
+            XCTAssertEqual(history.redoSelection, NSRange(location: 6, length: 0))
+            XCTAssertEqual(connection.inputState()?.selection, liveCaret)
+        }
     }
 
     func testNativeCapitalizationAppliesWithSpellingCorrectionDisabled() throws {

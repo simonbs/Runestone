@@ -155,6 +155,7 @@ final class PreparedInputDocumentAttachment {
                 guard case let .reserved(lease) = host.beginInputReconstruction() else { return .busy }
                 return .reserved(.init(
                     snapshot: lease.snapshot, revision: lease.revision, selection: lease.selection(for: view),
+                    rebaseSelection: lease.rebaseSelection,
                     close: { [weak relay] in
                         lease.close()
                         bridge.synchronizer.documentGateDidBecomeAvailable(afterReconstructionBy: relay?.registration)
