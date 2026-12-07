@@ -1018,8 +1018,8 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
         let previousHorizontalTextInset = horizontalTextInset
         let replacement = NSAttributedString(attributedString: content)
         let responder = self as? PreparedInputResponderView
-        let changesText = responder != nil &&
-            (range.length != replacement.length || !text.substring(with: range).utf16.elementsEqual(replacement.string.utf16))
+        let changesText = range.length != replacement.length ||
+            !text.substring(with: range).utf16.elementsEqual(replacement.string.utf16)
         guard let edit = LineEditTransaction.replace(in: manager, range: range, with: replacement.string) else { return nil }
         snapshot.replaceCharacters(in: range, with: replacement)
         if changesText {
@@ -1028,7 +1028,10 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
         writingToolsEditProtection.didReplace(range, withLength: replacement.length)
         let revision = UUID()
         contentRevision = revision
-        rebaseSyntaxCaptures(afterReplacing: range, withLength: replacement.length)
+        // Accepting marked text often changes only its attributes.
+        if changesText {
+            rebaseSyntaxCaptures(afterReplacing: range, withLength: replacement.length)
+        }
         let affected = edit.lineChanges.editedLines.union(edit.lineChanges.removedLines)
         let ids = Set(affected.map(\.id))
         if horizontalTextInset != previousHorizontalTextInset {

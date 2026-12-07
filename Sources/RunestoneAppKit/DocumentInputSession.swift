@@ -58,6 +58,13 @@ final class DocumentInputSession {
         let typingAttributes: [NSAttributedString.Key: Any]
         // Mirrors presentation text while excluding transient IME attributes.
         var candidate: NSAttributedString
+        // Every provisional edit is confined to this range in candidate coordinates.
+        var editedRange: NSRange
+
+        var baselineRange: NSRange {
+            NSRange(location: editedRange.location,
+                    length: baseline.length - (candidate.length - editedRange.length))
+        }
     }
 
     private enum ChangeKind {
@@ -399,8 +406,8 @@ final class DocumentInputSession {
     private func restore(_ baseline: Composition, selection: InputSelectionState,
                          transaction: ReadOnlyDocumentView.InputMutationTransaction) -> Bool {
         let oldSelection = storedSelectionState
-        let range = NSRange(location: 0, length: view.manager.stringView.string.length)
-        guard view.replaceContentReturningRevision(in: range, with: baseline.baseline, permit: mutationPermit,
+        let restored = baseline.baseline.attributedSubstring(from: baseline.baselineRange)
+        guard view.replaceContentReturningRevision(in: baseline.editedRange, with: restored, permit: mutationPermit,
                                                     transaction: transaction, didCommit: { revision in
             expectedRevision = revision
             storedSelectionState = selection
@@ -451,7 +458,8 @@ final class DocumentInputSession {
                     return false
                 }
                 composition = Composition(baseline: baseline, selection: selection, documentRevision: revision,
-                                          typingAttributes: attributes, candidate: baseline)
+                                          typingAttributes: attributes, candidate: baseline,
+                                          editedRange: NSRange(location: range.location, length: 0))
             }
         }
         let oldSelection = storedSelectionState
@@ -462,6 +470,8 @@ final class DocumentInputSession {
             candidate.replaceCharacters(in: range, with: NSAttributedString(string: replacement.string,
                                                                                attributes: next.typingAttributes))
             next.candidate = NSAttributedString(attributedString: candidate)
+            next.editedRange = NSUnionRange(next.editedRange, range)
+            next.editedRange.length = next.editedRange.length - range.length + replacement.length
             nextComposition = next
         }
         var viewRange = range
@@ -491,8 +501,9 @@ final class DocumentInputSession {
             changesCanonicalText = true // Equal-to-baseline text returned above.
             // Every earlier marked run must be cleaned, including portions no
             // longer covered by the latest mark.
-            viewRange = NSRange(location: 0, length: view.manager.stringView.string.length)
-            viewReplacement = candidate
+            viewRange = NSUnionRange(baseline.editedRange, range)
+            let committedRange = NSRange(location: viewRange.location, length: viewRange.length - range.length + replacement.length)
+            viewReplacement = candidate.attributedSubstring(from: committedRange)
         }
         let previous = view.attributedContent(in: viewRange)
         let didChange = !previous.isEqual(to: viewReplacement)

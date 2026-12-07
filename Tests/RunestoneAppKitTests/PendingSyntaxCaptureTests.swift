@@ -51,6 +51,69 @@ final class PendingSyntaxCaptureTests: XCTestCase {
         XCTAssertEqual(fixture.highlighter.requests.count, 2)
     }
 
+    func testPredictionAcceptanceAndDismissalPreserveTheViewportAndSyntax() throws {
+        for accept in [true, false] {
+            let paragraph = String(repeating: "wrapped text ", count: 16) + "\n"
+            let host = ResponderTestHost(String(repeating: paragraph, count: 50) + "let value = d\n" +
+                                         String(repeating: paragraph, count: 10))
+            let queue = ResponderTestQueue()
+            let attachment = try XCTUnwrap(PreparedInputDocumentAttachment.attachResponder(
+                host: host, lifetime: host.lifetime, bridge: host.bridge,
+                makeDriver: { ResponderTestDriver($0) }, schedule: queue.enqueue))
+            defer { _ = attachment.disconnect(); queue.runAll() }
+            let view = attachment.view
+            let connection = attachment.connection
+            let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 280, height: 100))
+            scroll.documentView = view
+            view.updateViewport()
+            for row in 0...50 {
+                scroll.contentView.scroll(to: NSPoint(x: 0, y: view.manager.line(atRow: row).yPosition))
+            }
+            let line = view.manager.line(atRow: 50)
+            let firstLine = view.manager.firstLine
+            let origin = scroll.contentView.bounds.origin
+            let keyword = NSRange(location: line.location, length: 3)
+            let caret = line.location + line.data.length
+            let highlighter = DeferredCaptureHighlighter()
+            view.applySyntaxConfiguration(.init(highlighter: highlighter, styles: [
+                "keyword": .init(foregroundColor: .systemPurple)
+            ]))
+            flushMainQueue()
+            let request = try XCTUnwrap(highlighter.requests.last)
+            request.completion(.success([.init(range: keyword, name: "keyword")]))
+            flushMainQueue()
+            XCTAssertTrue(connection.resumeForFocus())
+            XCTAssertTrue(connection.setSelectionForTextFinder(NSRange(location: caret, length: 0)))
+            connection.inlinePredictionPresenter = { _, client in
+                self.resolvePrediction(with: client, at: caret, accept: accept)
+                XCTAssertEqual(view.presentationAttributedSubstring(from: keyword)
+                    .attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, .systemPurple)
+                XCTAssertEqual(scroll.contentView.bounds.origin.y, origin.y, accuracy: 1)
+                XCTAssertTrue(view.manager.line(atRow: 50) === line)
+                XCTAssertTrue(view.manager.firstLine === firstLine)
+                if !accept {
+                    client.insertText("o", replacementRange: NSRange(location: NSNotFound, length: 0))
+                    XCTAssertEqual(scroll.contentView.bounds.origin.y, origin.y, accuracy: 1)
+                }
+            }
+            connection.presentInlinePrediction([])
+            XCTAssertEqual(host.undoCount, 1)
+            XCTAssertTrue(host.text.contains(accept ? "let value = doing\n" : "let value = do\n"))
+        }
+    }
+
+    private func resolvePrediction(with client: NSTextInputClient, at caret: Int, accept: Bool) {
+        let implicitRange = NSRange(location: NSNotFound, length: 0)
+        client.setMarkedText("doing", selectedRange: NSRange(location: 1, length: 0),
+                             replacementRange: NSRange(location: caret - 1, length: 1))
+        if accept {
+            client.insertText("doing", replacementRange: implicitRange)
+        } else {
+            client.setMarkedText("d", selectedRange: NSRange(location: 1, length: 0), replacementRange: implicitRange)
+            client.unmarkText()
+        }
+    }
+
     private struct Fixture {
         let scroll: NSScrollView
         let view: ReadOnlyDocumentView
