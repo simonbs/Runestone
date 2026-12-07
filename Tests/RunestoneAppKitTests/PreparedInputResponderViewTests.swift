@@ -162,6 +162,39 @@ final class PreparedInputResponderViewTests: XCTestCase {
         }
     }
 
+    func testTypingThroughInlinePredictionRecordsOnlyTheAddedText() throws {
+        for (confirmed, coalesces) in [("do", true), ("go", false)] {
+            let host = ResponderTestHost("you d")
+            let queue = ResponderTestQueue()
+            let attachment = try XCTUnwrap(PreparedInputDocumentAttachment.attachResponder(
+                host: host, lifetime: host.lifetime, bridge: host.bridge,
+                makeDriver: { ResponderTestDriver($0) }, schedule: queue.enqueue))
+            defer { _ = attachment.disconnect(); queue.runAll() }
+            let connection = attachment.connection
+            XCTAssertTrue(connection.resumeForFocus())
+            let caret = NSRange(location: 5, length: 0)
+            XCTAssertTrue(connection.setSelectionForTextFinder(caret))
+            connection.inlinePredictionPresenter = { _, client in
+                client.setMarkedText("doing", selectedRange: NSRange(location: 1, length: 0),
+                                     replacementRange: NSRange(location: 4, length: 1))
+                XCTAssertNil(host.historyEdit)
+                client.setMarkedText(confirmed, selectedRange: NSRange(location: 2, length: 0),
+                                     replacementRange: NSRange(location: 4, length: 5))
+                client.unmarkText()
+            }
+            connection.presentInlinePrediction([])
+            XCTAssertEqual(host.text, "you " + confirmed)
+            XCTAssertEqual(host.undoCount, 1)
+            let edit = try XCTUnwrap(host.historyEdit)
+            XCTAssertEqual(edit.coalescesTyping, coalesces)
+            XCTAssertEqual(edit.replacementRange, coalesces ? caret : NSRange(location: 4, length: 1))
+            XCTAssertEqual(edit.selectionBefore, caret)
+            XCTAssertEqual(edit.undoSelection, caret)
+            XCTAssertEqual(edit.selectionAfter, NSRange(location: 6, length: 0))
+            XCTAssertEqual(edit.redoSelection, edit.selectionAfter)
+        }
+    }
+
     func testDeadKeyAndIMECompositionKeepNormalThemeAndDecoration() throws {
         for text in ["¨", "ü", "日本語"] {
             let host = ResponderTestHost("a")
@@ -384,6 +417,11 @@ final class PreparedInputResponderViewTests: XCTestCase {
 
         XCTAssertEqual(host.text, "then I ")
         XCTAssertEqual(host.undoCount, 2)
+        let history = try XCTUnwrap(host.historyEdit)
+        XCTAssertEqual(history.undoSelection, word)
+        XCTAssertEqual(history.redoSelection, NSRange(location: 6, length: 0))
+        XCTAssertEqual(history.selectionAfter, NSRange(location: 7, length: 0))
+        XCTAssertFalse(history.coalescesTyping)
         XCTAssertTrue(connection.revertSpellingCorrection())
         XCTAssertEqual(host.text, original + " ")
     }
@@ -482,6 +520,7 @@ final class ResponderTestHost: RunestoneInputDocumentHost {
     let bridge = RunestoneInputDocumentBridge()
     var busy = false
     var undoCount = 0
+    var historyEdit: RunestoneInputHistoryEdit?
     var attributes: [NSAttributedString.Key: Any] = [:]
     init(_ text: String) { self.text = text }
     func beginInputEvent(expectedRevision: UUID, source: ReadOnlyDocumentView) -> RunestoneInputEventStart {
@@ -512,6 +551,7 @@ private final class ResponderPublication: RunestoneInputPreparedPublication {
     let text: String
     init(_ host: ResponderTestHost, text: String) { self.host = host; self.text = text }
     func publish() { host.text = text; host.inputRevision = UUID() }
+    func recordHistory(_ edit: RunestoneInputHistoryEdit) { host.historyEdit = edit }
     func finish() { host.undoCount += 1 }
     func reconcile(_ phase: RunestoneInputReconciliationPhase) { XCTFail("Unexpected reconciliation") }
 }

@@ -109,7 +109,7 @@ final class PreparedInputContextConnection {
             options: options, inSpellDocumentWithTag: tag) { _, results in completion(results) }
     }
     private(set) var isPresentingInlinePrediction = false
-    fileprivate(set) var inlinePredictionRange: NSRange?
+    private(set) var inlinePredictionRange: NSRange?
     var inlinePredictionPresenter: ([NSTextCheckingResult], NSTextInputClient) -> Void = {
         NSSpellChecker.shared.showInlinePrediction(forCandidates: $0, client: $1)
     }
@@ -665,6 +665,12 @@ final class PreparedInputContextConnection {
         mutate(operation: .setMarkedText) { $0.setMarkedTextReporting(displayed, selectedRange: selectedRange, replacementRange: replacementRange) }
     }
 
+    fileprivate func unmarkText() {
+        let typedThroughPrediction = isPresentingInlinePrediction && inlinePredictionRange == nil
+        inlinePredictionRange = nil
+        mutate(operation: .unmarkText) { $0.unmarkTextReporting(typedThroughPrediction: typedThroughPrediction) }
+    }
+
     private func requestInlinePrediction(at caret: Int, tag: Int) {
         guard NSSpellChecker.isAutomaticInlinePredictionEnabled, allowsInlinePredictions,
               let revision = adapter.installedRevisionForDispatch,
@@ -851,7 +857,7 @@ final class PreparedInputContextConnection {
         let edit = RunestoneHostEdit(
             replacementRange: range, replacementText: correction,
             selectedRange: NSRange(location: caret + correction.utf16.count - range.length, length: 0))
-        guard !view.isWritingToolsActive, applyHostEdit(edit) else { return false }
+        guard !view.isWritingToolsActive, applyHostEdit(edit, undoBehavior: .automaticCorrection) else { return false }
         dismissSpellingCorrection()
         let correctedRange = NSRange(location: edit.replacementRange.location, length: correction.utf16.count)
         if let revision = adapter.installedRevisionForDispatch {
@@ -1031,9 +1037,9 @@ final class PreparedInputContextConnection {
         }
     }
 
-    func applyHostEdit(_ edit: RunestoneHostEdit) -> Bool {
+    func applyHostEdit(_ edit: RunestoneHostEdit, undoBehavior: DocumentInputSession.UndoBehavior = .standalone) -> Bool {
         performTextFinderMutation(operation: .insertText) {
-            $0.applyHostEditReporting(edit)
+            $0.applyHostEditReporting(edit, undoBehavior: undoBehavior)
         }
     }
 
@@ -1438,10 +1444,7 @@ private final class PreparedContextClient: NSResponder, NSTextCheckingClient {
     func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         owner?.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
     }
-    func unmarkText() {
-        owner?.inlinePredictionRange = nil
-        owner?.mutate(operation: .unmarkText) { $0.unmarkTextReporting() }
-    }
+    func unmarkText() { owner?.unmarkText() }
     override func doCommand(by selector: Selector) { owner?.command(selector) }
     func selectedRange() -> NSRange {
         owner?.query(NSRange(location: NSNotFound, length: 0)) { $0.selectedRangeForInput() }

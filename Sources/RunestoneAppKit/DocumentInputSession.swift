@@ -35,6 +35,8 @@ final class DocumentInputSession {
         case standalone
         case typing
         case deletion
+        case automaticCorrection
+        case typedThroughPrediction
     }
 
     struct PreparedChange {
@@ -71,6 +73,24 @@ final class DocumentInputSession {
         var baselineRange: NSRange {
             NSRange(location: editedRange.location,
                     length: baseline.length - (candidate.length - editedRange.length))
+        }
+
+        // AppKit includes previously typed text at the beginning of a prediction's marked range.
+        // If that prefix survived unchanged, only the addition at the original caret belongs to undo.
+        func typingInsertion(in committed: NSAttributedString, range: NSRange, selectionAfter: NSRange) -> NSRange? {
+            let replaced = baselineRange
+            let caret = selection.range
+            guard caret.length == 0, replaced.upperBound == caret.location, range.location == replaced.location,
+                  range.length > replaced.length, selectionAfter == NSRange(location: range.upperBound, length: 0) else { return nil }
+            let previousText = baseline.string as NSString
+            let committedText = committed.string as NSString
+            let hasSamePrefix = (0..<replaced.length).allSatisfy { offset in
+                previousText.character(at: replaced.location + offset) == committedText.character(at: range.location + offset)
+            }
+            guard hasSamePrefix else {
+                return nil
+            }
+            return caret
         }
     }
 
@@ -305,13 +325,14 @@ final class DocumentInputSession {
 
     /// Finalizes a prepared composition; otherwise clears its marked state.
     @discardableResult
-    func unmarkText() -> Bool {
+    func unmarkText(typedThroughPrediction: Bool = false) -> Bool {
         guard isCurrent else { return false }
         if let composition = composition {
             let range = storedMarkedRange ?? NSRange(location: storedSelection.location, length: 0)
             let clean = composition.candidate.attributedSubstring(from: range)
             return apply(range: range, replacement: clean, selection: storedSelection,
-                         marked: nil, kind: .compositionCommit)
+                         marked: nil, kind: .compositionCommit,
+                         undoBehavior: typedThroughPrediction ? .typedThroughPrediction : .standalone)
         }
         if storedMarkedRange != nil {
             storedMarkedRange = nil
@@ -440,6 +461,7 @@ final class DocumentInputSession {
         var viewReplacement = replacement
         var prepared: PreparedChange?
         var changesCanonicalText = false
+        var predictionInsertion: NSRange?
         if case .compositionCommit = kind {
             guard let baseline = composition, let prepareChange = prepareChange,
                   compositionIsCurrent(baseline) else { return false }
@@ -466,6 +488,9 @@ final class DocumentInputSession {
             viewRange = NSUnionRange(baseline.editedRange, range)
             let committedRange = NSRange(location: viewRange.location, length: viewRange.length - range.length + replacement.length)
             viewReplacement = candidate.attributedSubstring(from: committedRange)
+            if undoBehavior == .typedThroughPrediction {
+                predictionInsertion = baseline.typingInsertion(in: candidate, range: committedRange, selectionAfter: selection)
+            }
         }
         let previous = view.attributedContent(in: viewRange)
         let didChange = !previous.isEqual(to: viewReplacement)
@@ -531,11 +556,14 @@ final class DocumentInputSession {
         }
         if changesCanonicalText {
             let selectionBefore = previousComposition?.selection.range ?? oldSelection.range
-            let behavior = previousComposition == nil ? undoBehavior : .standalone
+            let behavior = predictionInsertion != nil ? .typing : (previousComposition == nil ? undoBehavior : .standalone)
+            let replacementRange = predictionInsertion ?? previousComposition?.baselineRange ?? range
+            let redoSelection = behavior == .automaticCorrection
+                ? NSRange(location: range.location + replacement.length, length: 0) : selection
             prepared?.recordHistory?(RunestoneInputHistoryEdit(
-                replacementRange: previousComposition?.baselineRange ?? range,
-                selectionBefore: selectionBefore, selectionAfter: selection,
-                undoSelection: behavior == .standalone ? selectionBefore : range, coalescesTyping: behavior == .typing
+                replacementRange: replacementRange, selectionBefore: selectionBefore, selectionAfter: selection,
+                undoSelection: behavior == .standalone ? selectionBefore : replacementRange,
+                redoSelection: redoSelection, coalescesTyping: behavior == .typing
             ))
         }
         prepared?.finish()

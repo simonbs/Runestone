@@ -377,14 +377,15 @@ final class PreparedInputEventAdapter {
         }
     }
 
-    func applyHostEditReporting(_ edit: RunestoneHostEdit,
+    func applyHostEditReporting(_ edit: RunestoneHostEdit, undoBehavior: DocumentInputSession.UndoBehavior = .standalone,
                                 isAvailable: () -> Bool = { true }) -> InputAttempt {
         perform { session in
             guard isAvailable(), !session.hasProvisionalComposition,
                   self.validHostEdit(edit, in: self.view.manager.stringView.string as String),
                   let attributed = self.attributedInput(edit.replacementText),
                   !self.nestedMutationRejected, isAvailable(),
-                  session.insertText(attributed, replacementRange: edit.replacementRange, selectedRange: edit.selectedRange) else { return false }
+                  session.insertText(attributed, replacementRange: edit.replacementRange, selectedRange: edit.selectedRange,
+                                     undoBehavior: undoBehavior) else { return false }
             return true
         }
     }
@@ -500,7 +501,9 @@ final class PreparedInputEventAdapter {
     @discardableResult
     func unmarkText() -> Outcome { unmarkTextReporting().outcome }
 
-    func unmarkTextReporting() -> InputAttempt { perform { $0.unmarkText() } }
+    func unmarkTextReporting(typedThroughPrediction: Bool = false) -> InputAttempt {
+        perform { $0.unmarkText(typedThroughPrediction: typedThroughPrediction) }
+    }
 
     /// The host must first discard its input context's conversion session.
     /// A stale composition cannot be restored and requires reconstruction.

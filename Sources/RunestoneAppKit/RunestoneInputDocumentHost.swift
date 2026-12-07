@@ -15,6 +15,8 @@ public struct RunestoneInputHistoryEdit {
     public let selectionBefore: NSRange
     public let selectionAfter: NSRange
     public let undoSelection: NSRange
+    /// The selection to present when history reapplies the edit.
+    public let redoSelection: NSRange
     public let coalescesTyping: Bool
 }
 
