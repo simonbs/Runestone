@@ -1,4 +1,5 @@
 import Foundation
+@_spi(RunestoneInternals) import RunestoneSyntax
 import TreeSitter
 
 protocol TreeSitterParserDelegate: AnyObject {
@@ -10,22 +11,17 @@ final class TreeSitterParser {
     let encoding: TSInputEncoding
     var language: OpaquePointer? {
         didSet {
-            ts_parser_set_language(pointer, language)
+            parser?.setLanguage(language)
         }
     }
     var canParse: Bool {
         language != nil
     }
 
-    private var pointer: OpaquePointer
+    private let parser = TreeSitterParserCore()
 
     init(encoding: TSInputEncoding) {
         self.encoding = encoding
-        self.pointer = ts_parser_new()
-    }
-
-    deinit {
-        ts_parser_delete(pointer)
     }
 
     func parse(_ string: NSString, oldTree: TreeSitterTree? = nil) -> TreeSitterTree? {
@@ -37,13 +33,9 @@ final class TreeSitterParser {
         }
         var usedLength = 0
         let buffer = string.getAllBytes(withEncoding: stringEncoding, usedLength: &usedLength)
-        let newTreePointer = ts_parser_parse_string_encoding(pointer, oldTree?.pointer, buffer, UInt32(usedLength), encoding)
-        buffer?.deallocate()
-        if let newTreePointer = newTreePointer {
-            return TreeSitterTree(newTreePointer)
-        } else {
-            return nil
-        }
+        defer { buffer?.deallocate() }
+        return parser?.parse(bytes: buffer, count: usedLength, encoding: encoding, reusing: oldTree?.storage)
+            .map(TreeSitterTree.init)
     }
 
     func parse(oldTree: TreeSitterTree? = nil) -> TreeSitterTree? {
@@ -54,25 +46,17 @@ final class TreeSitterParser {
                 return nil
             }
         }
-        let newTreePointer = ts_parser_parse(pointer, oldTree?.pointer, input.makeTSInput())
-        input.deallocate()
-        if let newTreePointer = newTreePointer {
-            return TreeSitterTree(newTreePointer)
-        } else {
-            return nil
-        }
+        defer { input.deallocate() }
+        return parser?.parse(input: input.makeTSInput(), reusing: oldTree?.storage).map(TreeSitterTree.init)
     }
 
     @discardableResult
     func setIncludedRanges(_ ranges: [TreeSitterTextRange]) -> Bool {
-        let rawRanges = ranges.map { $0.rawValue }
-        return rawRanges.withUnsafeBufferPointer { rangesPointer in
-            ts_parser_set_included_ranges(pointer, rangesPointer.baseAddress, UInt32(rawRanges.count))
-        }
+        parser?.setIncludedRanges(ranges.map(\.rawValue)) ?? false
     }
 
     func removeAllIncludedRanges() {
-        ts_parser_set_included_ranges(pointer, nil, 0)
+        parser?.setIncludedRanges([])
     }
 }
 

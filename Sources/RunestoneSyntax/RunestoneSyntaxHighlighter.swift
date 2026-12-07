@@ -257,15 +257,9 @@ private extension RunestoneSyntaxHighlighter {
         return captures
     }
 
-    final class Tree: @unchecked Sendable {
-        let pointer: OpaquePointer
-        init(_ pointer: OpaquePointer) { self.pointer = pointer }
-        deinit { ts_tree_delete(pointer) }
-    }
-
     struct State: @unchecked Sendable {
         let text: NSString
-        let tree: Tree
+        let tree: TreeSitterParsedTree
         let children: [ChildState]
     }
 
@@ -325,29 +319,17 @@ private extension RunestoneSyntaxHighlighter {
         // A fresh cache on each update allows providers to change definitions.
         var runtimes: [String: ChildRuntime] = [:]
         var unavailableLanguages: Set<String> = []
-        guard let parser = ts_parser_new() else { return nil }
-        defer { ts_parser_delete(parser) }
-        guard ts_parser_set_language(parser, language.language) else { return nil }
-        let oldTree: OpaquePointer?
-        if let previous {
-            let copied = ts_tree_copy(previous.tree.pointer)
-            if let copied {
-                let edit = incrementalEdit(from: previous.text, to: text)
-                var rawEdit = edit
-                ts_tree_edit(copied, &rawEdit)
-            }
-            oldTree = copied
-        } else {
-            oldTree = nil
+        guard let parser = TreeSitterParserCore(), parser.setLanguage(language.language) else {
+            return nil
         }
-        defer { if let oldTree { ts_tree_delete(oldTree) } }
-        guard let data = (text as String).data(using: .utf16LittleEndian) else { return nil }
-        let parsed = data.withUnsafeBytes { bytes in
-            ts_parser_parse_string_encoding(parser, oldTree, bytes.bindMemory(to: Int8.self).baseAddress,
-                                            UInt32(bytes.count), TSInputEncodingUTF16LE)
+        let oldTree = previous?.tree.copy()
+        if let previous, let oldTree {
+            oldTree.apply(SyntaxSnapshotEdit.between(previous.text, and: text))
         }
-        guard let parsed else { return nil }
-        let base = State(text: text, tree: Tree(parsed), children: [])
+        guard let tree = parser.parse(snapshot: text, reusing: oldTree) else {
+            return nil
+        }
+        let base = State(text: text, tree: tree, children: [])
         let children = injectedChildren(in: base, depth: 0, runtimes: &runtimes, unavailable: &unavailableLanguages)
         return State(text: text, tree: base.tree, children: children)
     }
@@ -400,16 +382,12 @@ private extension RunestoneSyntaxHighlighter {
 
     func parseChild(_ text: NSString, runtime: ChildRuntime, depth: Int,
                     runtimes: inout [String: ChildRuntime], unavailable: inout Set<String>) -> State? {
-        guard let parser = ts_parser_new() else { return nil }
-        defer { ts_parser_delete(parser) }
-        guard ts_parser_set_language(parser, runtime.language.language),
-              let data = (text as String).data(using: .utf16LittleEndian) else { return nil }
-        let parsed = data.withUnsafeBytes { bytes in
-            ts_parser_parse_string_encoding(parser, nil, bytes.bindMemory(to: Int8.self).baseAddress,
-                                            UInt32(bytes.count), TSInputEncodingUTF16LE)
+        guard let parser = TreeSitterParserCore(),
+              parser.setLanguage(runtime.language.language),
+              let tree = parser.parse(snapshot: text) else {
+            return nil
         }
-        guard let parsed else { return nil }
-        let base = State(text: text, tree: Tree(parsed), children: [])
+        let base = State(text: text, tree: tree, children: [])
         guard depth < 4, let query = runtime.injections else { return base }
         let children = query.injections(root: ts_tree_root_node(base.tree.pointer), text: base.text).compactMap { injection -> ChildState? in
             let childText = text.substring(with: injection.range) as NSString
@@ -421,57 +399,6 @@ private extension RunestoneSyntaxHighlighter {
         }
         return State(text: text, tree: base.tree, children: children)
     }
-
-    func incrementalEdit(from old: NSString, to new: NSString) -> TSInputEdit {
-        let prefix = commonPrefix(old, new)
-        let suffix = commonSuffix(old, new, after: prefix)
-        let oldEnd = old.length - suffix
-        let newEnd = new.length - suffix
-        return TSInputEdit(
-            start_byte: UInt32(prefix * 2), old_end_byte: UInt32(oldEnd * 2), new_end_byte: UInt32(newEnd * 2),
-            start_point: point(in: old, at: prefix), old_end_point: point(in: old, at: oldEnd),
-            new_end_point: point(in: new, at: newEnd))
-    }
-
-    func commonPrefix(_ lhs: NSString, _ rhs: NSString) -> Int {
-        let limit = min(lhs.length, rhs.length)
-        var index = 0
-        while index < limit, lhs.character(at: index) == rhs.character(at: index) { index += 1 }
-        if index > 0, index < lhs.length, index < rhs.length,
-           isLowSurrogate(lhs.character(at: index)), isHighSurrogate(lhs.character(at: index - 1)) { index -= 1 }
-        return index
-    }
-
-    func commonSuffix(_ lhs: NSString, _ rhs: NSString, after prefix: Int) -> Int {
-        let limit = min(lhs.length, rhs.length) - prefix
-        var count = 0
-        while count < limit,
-              lhs.character(at: lhs.length - 1 - count) == rhs.character(at: rhs.length - 1 - count) { count += 1 }
-        if count > 0, lhs.length - count > prefix, rhs.length - count > prefix,
-           isLowSurrogate(lhs.character(at: lhs.length - count)),
-           isHighSurrogate(lhs.character(at: lhs.length - count - 1)) { count -= 1 }
-        return count
-    }
-
-    func point(in string: NSString, at offset: Int) -> TSPoint {
-        var row: UInt32 = 0
-        var column: UInt32 = 0
-        var index = 0
-        while index < offset {
-            let value = string.character(at: index)
-            if value == 10 {
-                row &+= 1
-                column = 0
-            } else {
-                column &+= 2
-            }
-            index += 1
-        }
-        return TSPoint(row: row, column: column)
-    }
-
-    func isHighSurrogate(_ value: unichar) -> Bool { (0xD800...0xDBFF).contains(value) }
-    func isLowSurrogate(_ value: unichar) -> Bool { (0xDC00...0xDFFF).contains(value) }
 }
 
 private extension NSLock {

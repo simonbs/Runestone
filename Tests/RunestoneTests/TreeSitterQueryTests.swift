@@ -37,7 +37,7 @@ final class TreeSitterQueryTests: XCTestCase {
         parser.language = tree_sitter_javascript()
         var tree = try XCTUnwrap(parser.parse(text))
         let snapshot = TreeSitterHighlightSnapshot(
-            layers: [.init(tree: tree.copy(), query: query)], stringView: StringView(string: text as String))
+            layers: [.init(tree: try XCTUnwrap(tree.copy()), query: query)], stringView: StringView(string: text as String))
         tree.apply(TreeSitterInputEdit(
                     startByte: ByteCount(0), oldEndByte: ByteCount(0), newEndByte: ByteCount(2),
                     startPoint: TreeSitterTextPoint(row: 0, column: 0),

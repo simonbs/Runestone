@@ -23,6 +23,7 @@ final class TreeSitterParserTests: XCTestCase {
             let cursor = TreeSitterQueryCursor(query: query, node: tree.rootNode)
             cursor.execute()
             let captures = cursor.validCaptures(in: StringView(string: string as String))
+                .sorted { $0.byteRange.location < $1.byteRange.location }
             XCTAssertEqual(captures.map(\.name), ["variable", "string", "variable", "number"])
             let expectedRanges = ["café", "\"Grøn 😀\"", "count", "42"].map { ByteRange(utf16Range: string.range(of: $0)) }
             XCTAssertEqual(captures.map(\.byteRange), expectedRanges)

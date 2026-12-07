@@ -129,17 +129,17 @@ extension TreeSitterLanguageLayer {
 extension TreeSitterLanguageLayer {
     func foldingSnapshotLayers() -> [TreeSitterFoldingSnapshot.Layer] {
         var layers: [TreeSitterFoldingSnapshot.Layer] = []
-        if let tree = tree, let query = language.foldsQuery {
-            layers.append(.init(tree: tree.copy(), query: query))
+        if let query = language.foldsQuery, let tree = tree?.copy() {
+            layers.append(.init(tree: tree, query: query))
         }
         return layers + childLanguageLayerStore.allLayers.flatMap { $0.foldingSnapshotLayers() }
     }
 
     func highlightSnapshotLayers() -> [TreeSitterHighlightSnapshot.Layer] {
-        guard let tree = tree, let query = language.highlightsQuery else {
+        guard let query = language.highlightsQuery, let tree = tree?.copy() else {
             return []
         }
-        return [.init(tree: tree.copy(), query: query)]
+        return [.init(tree: tree, query: query)]
             + childLanguageLayerStore.allLayers.flatMap { $0.highlightSnapshotLayers() }
     }
 

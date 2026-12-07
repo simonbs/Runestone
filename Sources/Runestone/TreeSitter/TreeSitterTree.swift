@@ -1,29 +1,25 @@
 import Foundation
+@_spi(RunestoneInternals) import RunestoneSyntax
 import TreeSitter
 import TreeSitterSupport
 
 final class TreeSitterTree {
-    let pointer: OpaquePointer
+    let storage: TreeSitterParsedTree
+    var pointer: OpaquePointer { storage.pointer }
     var rootNode: TreeSitterNode {
         TreeSitterNode(node: ts_tree_root_node(pointer))
     }
 
-    init(_ tree: OpaquePointer) {
-        self.pointer = tree
+    init(_ storage: TreeSitterParsedTree) {
+        self.storage = storage
     }
 
-    deinit {
-        ts_tree_delete(pointer)
-    }
-
-    func copy() -> TreeSitterTree {
-        TreeSitterTree(ts_tree_copy(pointer))
+    func copy() -> TreeSitterTree? {
+        storage.copy().map(Self.init)
     }
 
     func apply(_ inputEdit: TreeSitterInputEdit) {
-        withUnsafePointer(to: TSInputEdit(inputEdit)) { inputEditPointer in
-            ts_tree_edit(pointer, inputEditPointer)
-        }
+        storage.apply(TSInputEdit(inputEdit))
     }
 
     func rangesChanged(comparingTo otherTree: TreeSitterTree) -> [TreeSitterTextRange] {
