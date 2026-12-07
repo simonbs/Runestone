@@ -139,6 +139,7 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
     private var layoutWidth: CGFloat = 0
     private var measuredUnwrappedContentWidth: CGFloat = 0
     private var unwrappedWidthMeasurementGeneration = UUID()
+    private var pendingReflowAnchor: (location: Int, screenY: CGFloat)?
     private var viewportObservers: [NSObjectProtocol] = []
     private var isLiveScrolling = false
     private var isRubberBanding = false
@@ -197,7 +198,7 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
                 oldValue.textFont != displayConfiguration.textFont ||
                 oldValue.lineHeightMultiplier != displayConfiguration.lineHeightMultiplier ||
                 oldValue.kern != displayConfiguration.kern {
-                resetLayout(width: 0)
+                invalidateLayoutForReflow(preserving: pendingReflowAnchor ?? resizeAnchor())
             }
             if !displayConfiguration.isCodeFoldingEnabled {
                 availableSyntaxFolds.removeAll()
@@ -1016,14 +1017,16 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
         }
         finishInitialSyntaxPaint()
         let previousHorizontalTextInset = horizontalTextInset
+        let anchor = pendingReflowAnchor ?? resizeAnchor()
         let replacement = NSAttributedString(attributedString: content)
-        let responder = self as? PreparedInputResponderView
         let changesText = range.length != replacement.length ||
             !text.substring(with: range).utf16.elementsEqual(replacement.string.utf16)
-        guard let edit = LineEditTransaction.replace(in: manager, range: range, with: replacement.string) else { return nil }
+        guard let affectedIDs = updateLineIndex(for: range, with: replacement.string, changesText: changesText) else {
+            return nil
+        }
         snapshot.replaceCharacters(in: range, with: replacement)
         if changesText {
-            responder?.rebaseTextCheckingAnnotations(afterReplacing: range, withLength: replacement.length)
+            (self as? PreparedInputResponderView)?.rebaseTextCheckingAnnotations(afterReplacing: range, withLength: replacement.length)
         }
         writingToolsEditProtection.didReplace(range, withLength: replacement.length)
         let revision = UUID()
@@ -1032,14 +1035,15 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
         if changesText {
             rebaseSyntaxCaptures(afterReplacing: range, withLength: replacement.length)
         }
-        let affected = edit.lineChanges.editedLines.union(edit.lineChanges.removedLines)
-        let ids = Set(affected.map(\.id))
-        if horizontalTextInset != previousHorizontalTextInset {
-            resetLayout(width: layoutWidth)
+        if pendingReflowAnchor != nil || horizontalTextInset != previousHorizontalTextInset {
+            let translated = changesText ? anchor.map { anchor in
+                reflowAnchor(anchor, afterReplacing: range, withLength: replacement.length)
+            } : anchor
+            invalidateLayoutForReflow(preserving: translated)
         } else {
             inputLayoutRevision = UUID()
-            for id in ids { controllers.removeValue(forKey: id)?.invalidate() }
-            controllerOrder.removeAll { ids.contains($0) }
+            for id in affectedIDs { controllers.removeValue(forKey: id)?.invalidate() }
+            controllerOrder.removeAll { affectedIDs.contains($0) }
             visibleLayout = nil
         }
         scheduleSyntaxUpdate()
@@ -1049,6 +1053,21 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
         needsDisplay = true
         updateViewport()
         return revision
+    }
+
+    private func updateLineIndex(for range: NSRange, with replacement: String, changesText: Bool) -> Set<DocumentLineNodeID>? {
+        if changesText {
+            guard let edit = LineEditTransaction.replace(in: manager, range: range, with: replacement) else {
+                return nil
+            }
+            return Set(edit.lineChanges.editedLines.union(edit.lineChanges.removedLines).map(\.id))
+        }
+        // Updating attributes leaves every line and its measured height in the index.
+        return Set(controllers.values.compactMap { controller in
+            let line = controller.line
+            let lineRange = NSRange(location: line.location, length: line.data.totalLength)
+            return NSIntersectionRange(range, lineRange).length > 0 ? line.id : nil
+        })
     }
 
     /// A host must disconnect its input context before releasing this permit.
@@ -1359,7 +1378,7 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
             guard boundedViewportBudget == nil else { visibleLayout = nil; return }
             // Rebuild currently scales with document line count; preserving an anchor
             // deep in one wrapped line also typesets that line up to the anchor.
-            let anchor = resizeAnchor()
+            let anchor = pendingReflowAnchor ?? resizeAnchor()
             resetLayout(width: width)
             if let anchor = anchor, let line = manager.visibleLine(containingCharacterAt: anchor.location),
                let controller = controller(for: line) {
@@ -1791,7 +1810,23 @@ public class ReadOnlyDocumentView: NSView, NSViewContentSelectionInfo {
         return (first.line.location, first.line.yPosition - result.viewport.minY)
     }
 
+    private func reflowAnchor(_ anchor: (location: Int, screenY: CGFloat), afterReplacing range: NSRange, withLength length: Int)
+        -> (location: Int, screenY: CGFloat) {
+        let location = anchor.location >= NSMaxRange(range)
+            ? anchor.location - range.length + length
+            : min(anchor.location, range.location)
+        return (location: location, screenY: anchor.screenY)
+    }
+
+    private func invalidateLayoutForReflow(preserving anchor: (location: Int, screenY: CGFloat)?) {
+        pendingReflowAnchor = anchor
+        layoutWidth = 0
+        inputLayoutRevision = UUID()
+        visibleLayout = nil
+    }
+
     private func resetLayout(width: CGFloat) {
+        pendingReflowAnchor = nil
         rangeRevealGeneration = UUID()
         inputLayoutRevision = UUID()
         layoutWidth = width
