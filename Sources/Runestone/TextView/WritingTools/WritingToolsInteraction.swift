@@ -1,3 +1,4 @@
+import RunestoneEngine
 import UIKit
 
 /// Kept independent of the SDK so existing clients can build with older Xcode releases.
@@ -60,7 +61,7 @@ final class WritingToolsInteraction: NSObject, WritingToolsControlling, UIWritin
             return
         }
         guard expectedMutationVersion == previousVersion, expectedText == previousText,
-              WritingToolsRange.isValid(range, in: previousText) else {
+              UTF16TextRange.isValid(range, in: previousText) else {
             stop()
             return
         }
@@ -106,13 +107,13 @@ final class WritingToolsInteraction: NSObject, WritingToolsControlling, UIWritin
         let text = view.string
         let wholeDocument = NSRange(location: 0, length: text.length)
         var range = wholeDocument
-        if scope == .userSelection, let selection = view.selectedRange, WritingToolsRange.isValid(selection, in: text) {
+        if scope == .userSelection, let selection = view.selectedRange, UTF16TextRange.isValid(selection, in: text) {
             range = selection.length > 0 ? selection : text.paragraphRange(for: selection)
         } else if scope == .visibleArea,
                   let start = view.closestPosition(to: view.viewport.origin) as? IndexedPosition,
                   let end = view.closestPosition(to: CGPoint(x: view.viewport.maxX, y: view.viewport.maxY)) as? IndexedPosition {
             let visibleRange = NSRange(location: min(start.index, end.index), length: abs(end.index - start.index))
-            if WritingToolsRange.isValid(visibleRange, in: text) { range = text.paragraphRange(for: visibleRange) }
+            if UTF16TextRange.isValid(visibleRange, in: text) { range = text.paragraphRange(for: visibleRange) }
         }
         // A single full-document context keeps subsequent UTF-16 replacements unambiguous,
         // including edits that insert paragraphs before another proofreading suggestion.
@@ -292,7 +293,7 @@ private extension WritingToolsInteraction {
     func validView(for range: NSRange, in context: UIWritingToolsCoordinator.Context) -> TextInputView? {
         guard contextIdentifier == context.identifier, let view = textInputView,
               view.textMutationVersion == expectedMutationVersion, view.string == expectedText,
-              WritingToolsRange.isValid(range, in: view.string) else {
+              UTF16TextRange.isValid(range, in: view.string) else {
                   return nil
               }
         return view

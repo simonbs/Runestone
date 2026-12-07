@@ -375,7 +375,7 @@ final class TextInputView: UIView, UITextInput {
         guard isWritingToolsActive, let original = textBeforeWritingTools else {
             return
         }
-        if let change = WritingToolsRange.change(from: string, to: original) {
+        if let change = UTF16TextRange.change(from: string, to: original) {
             timedUndoManager.endUndoGrouping()
             addUndoOperation(replacing: change.range, withText: change.text,
                              selectedRangeAfterUndo: selectionBeforeWritingTools)
@@ -1803,7 +1803,7 @@ extension TextInputView {
     private func replaceTextFromSystem(in range: NSRange, with text: String,
                                        isWritingToolsReplacement: Bool,
                                        isStillValid: () -> Bool = { true }) -> String? {
-        guard isEditableForSystemTextReplacement, WritingToolsRange.isValid(range, in: string), markedTextRange == nil else {
+        guard isEditableForSystemTextReplacement, UTF16TextRange.isValid(range, in: string), markedTextRange == nil else {
             return nil
         }
         let originalVersion = textMutationVersion
@@ -1822,7 +1822,7 @@ extension TextInputView {
         guard !isWritingToolsReplacement || allowsWritingToolsReplacement(in: range, with: preparedText),
               isEditableForSystemTextReplacement, markedTextRange == nil,
               writingToolsContextVersion == originalContextVersion,
-              textMutationVersion == originalVersion, WritingToolsRange.isValid(range, in: string) else {
+              textMutationVersion == originalVersion, UTF16TextRange.isValid(range, in: string) else {
             return nil
         }
         timedUndoManager.endUndoGrouping()
@@ -1888,14 +1888,14 @@ extension TextInputView {
                              isWritingToolsReplacement: Bool = false,
                              isStillValid: () -> Bool = { true },
                              didInstallSelection: (() -> Void)? = nil) -> Bool {
-        guard WritingToolsRange.isValid(range, in: string), isStillValid() else {
+        guard UTF16TextRange.isValid(range, in: string), isStillValid() else {
             return false
         }
         layoutManager.cancelFoldingAnimation()
         revealFoldedRange(range)
         lineManager.setCollapsedLineRanges([])
         if !isWritingToolsReplacement { checkpointWritingToolsUndo() }
-        guard isStillValid(), WritingToolsRange.isValid(range, in: string) else { return false }
+        guard isStillValid(), UTF16TextRange.isValid(range, in: string) else { return false }
         let previousText = writingToolsController?.hasContext == true ? string.copy() as? NSString : nil
         let previousVersion = textMutationVersion
         textMutationVersion &+= 1
@@ -2665,7 +2665,7 @@ extension TextInputView {
 
     private func spellingTarget(in requestedRange: NSRange) -> SpellingSuggestion? {
         guard isEditing, isEditableForSystemTextReplacement, isSpellCheckingEnabled, markedRange == nil,
-              WritingToolsRange.isValid(requestedRange, in: string), !resolvedSpellingLanguages.isEmpty else {
+              UTF16TextRange.isValid(requestedRange, in: string), !resolvedSpellingLanguages.isEmpty else {
             return nil
         }
         var range = requestedRange

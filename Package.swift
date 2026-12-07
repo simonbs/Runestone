@@ -49,6 +49,7 @@ let package = Package(
         ]),
         .testTarget(name: "RunestoneTests", dependencies: [
             "Runestone",
+            "RunestoneEngine",
             "TreeSitterSupport",
             "TestTreeSitterLanguages"
         ])

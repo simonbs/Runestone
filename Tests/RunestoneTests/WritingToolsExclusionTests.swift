@@ -1,4 +1,5 @@
 @testable import Runestone
+import RunestoneEngine
 import XCTest
 
 final class WritingToolsExclusionTests: XCTestCase {
