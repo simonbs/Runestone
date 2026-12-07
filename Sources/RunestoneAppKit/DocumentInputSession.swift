@@ -31,12 +31,19 @@ final class DocumentInputSession {
         case afterNotification
     }
 
+    enum UndoBehavior {
+        case standalone
+        case typing
+        case deletion
+    }
+
     struct PreparedChange {
         let publish: () -> Void
         let finish: () -> Void
         /// Reconciles this ticket without overwriting newer canonical state.
         /// The reservation and session guard remain held during this callback.
         let reconcile: (PublicationConflictPhase) -> Void
+        var recordHistory: ((RunestoneInputHistoryEdit) -> Void)?
     }
 
     /// Prepares a complete candidate without changing observable state.
@@ -163,7 +170,7 @@ final class DocumentInputSession {
     /// The caller owns the document reservation and has quiesced all input
     /// clients. No accepted-change callback, canonical write or undo occurs.
     @discardableResult
-    func adoptCanonicalSnapshot(_ content: NSAttributedString, revision: UUID) -> Bool {
+    func adoptCanonicalSnapshot(_ content: NSAttributedString, revision: UUID, selection: NSRange? = nil) -> Bool {
         guard prepareChange != nil, let documentRevision = documentRevision,
               documentRevision() == revision, let authority = mutationAuthority,
               !isApplyingChange,
@@ -181,7 +188,11 @@ final class DocumentInputSession {
             (composition == nil || composition?.documentRevision == revision) && baseline.isEqual(to: content) &&
             PreparedInputCommandInterpreter.isValidSelectionRange(candidate, in: content.string as NSString) &&
             contentMatches && documentRevision() == revision
-        let restoredSelection = mayPreserve ? candidate : NSRange(location: 0, length: 0)
+        let historySelection = selection.flatMap { range in
+            installedDocumentRevision != revision && PreparedInputCommandInterpreter.isValidSelectionRange(range, in: content.string as NSString)
+                ? range : nil
+        }
+        let restoredSelection = historySelection ?? (mayPreserve ? candidate : NSRange(location: 0, length: 0))
         guard documentRevision() == revision else { return false }
         let replacement = CanonicalInputReplacement.difference(from: view.content, to: content)
         guard view.replaceContentReturningRevision(in: replacement.range, with: replacement.content, permit: mutationPermit,
@@ -196,6 +207,9 @@ final class DocumentInputSession {
         if oldSelection != storedSelectionState {
             view.updateDisplaySelection(storedSelectionState)
             view.scheduleAccessibilitySelectionChanged()
+        }
+        if let historySelection {
+            view.scrollTextFinderRangeToVisible(historySelection)
         }
         view.noteInputCoordinatesChanged()
         guard contentMatches, documentRevision() == revision else {
@@ -244,8 +258,8 @@ final class DocumentInputSession {
 
     /// Preserves the supplied attributed runs in an accepted insertion.
     @discardableResult
-    func insertText(_ content: NSAttributedString, replacementRange: NSRange,
-                    isWritingToolsReplacement: Bool = false) -> Bool {
+    func insertText(_ content: NSAttributedString, replacementRange: NSRange, selectedRange: NSRange? = nil,
+                    undoBehavior: UndoBehavior = .standalone, isWritingToolsReplacement: Bool = false) -> Bool {
         guard isCurrent, !isWritingToolsReplacement || composition == nil else { return false }
         let range = resolvedReplacementRange(replacementRange)
         let inserted: NSAttributedString
@@ -257,8 +271,8 @@ final class DocumentInputSession {
         let document = view.manager.stringView.string
         guard isValid(range, in: document), inserted.length <= Int.max - (document.length - range.length) else { return false }
         let caret = NSRange(location: range.location + inserted.length, length: 0)
-        return apply(range: range, replacement: inserted, selection: caret, marked: nil,
-                     kind: composition == nil ? .ordinary : .compositionCommit,
+        return apply(range: range, replacement: inserted, selection: selectedRange ?? caret, marked: nil,
+                     kind: composition == nil ? .ordinary : .compositionCommit, undoBehavior: undoBehavior,
                      isWritingToolsReplacement: isWritingToolsReplacement)
     }
 
@@ -372,7 +386,7 @@ final class DocumentInputSession {
 
     private func apply(range: NSRange, replacement: NSAttributedString,
                        selection: NSRange, marked: NSRange?, kind: ChangeKind = .ordinary,
-                       isWritingToolsReplacement: Bool = false) -> Bool {
+                       undoBehavior: UndoBehavior = .standalone, isWritingToolsReplacement: Bool = false) -> Bool {
         // Set the guard before invoking the view, whose layout can synchronously
         // deliver AppKit notifications, and retain it through the callback.
         guard let authority = mutationAuthority,
@@ -514,6 +528,15 @@ final class DocumentInputSession {
         if prepared != nil && (!contentMatches || hasDocumentConflict || !documentIsCurrent()) {
             prepared?.reconcile(.beforeFinish)
             return true
+        }
+        if changesCanonicalText {
+            let selectionBefore = previousComposition?.selection.range ?? oldSelection.range
+            let behavior = previousComposition == nil ? undoBehavior : .standalone
+            prepared?.recordHistory?(RunestoneInputHistoryEdit(
+                replacementRange: previousComposition?.baselineRange ?? range,
+                selectionBefore: selectionBefore, selectionAfter: selection,
+                undoSelection: behavior == .standalone ? selectionBefore : range, coalescesTyping: behavior == .typing
+            ))
         }
         prepared?.finish()
         if prepared != nil && (!contentMatches || hasDocumentConflict || !documentIsCurrent()) {

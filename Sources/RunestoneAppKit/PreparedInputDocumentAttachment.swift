@@ -140,7 +140,7 @@ final class PreparedInputDocumentAttachment {
                             case .afterNotification: publication.reconcile(.afterNotification)
                             }
                             bridge.synchronizer.canonicalDidChange()
-                        })
+                        }, recordHistory: publication.recordHistory)
                     }, close: { [weak relay] in
                         lease.close()
                         if relay?.dispatchCoordinator == nil {
@@ -153,11 +153,14 @@ final class PreparedInputDocumentAttachment {
                 guard let relay = relay, let view = view, !view.isRetired,
                       relay.lifetime != nil, let bridge = relay.bridge, let host = relay.host else { return .busy }
                 guard case let .reserved(lease) = host.beginInputReconstruction() else { return .busy }
-                return .reserved(.init(snapshot: lease.snapshot, revision: lease.revision, close: { [weak relay] in
-                    lease.close()
-                    bridge.synchronizer.documentGateDidBecomeAvailable(afterReconstructionBy: relay?.registration)
-                    withExtendedLifetime(host) {}
-                }))
+                return .reserved(.init(
+                    snapshot: lease.snapshot, revision: lease.revision, selection: lease.selection(for: view),
+                    close: { [weak relay] in
+                        lease.close()
+                        bridge.synchronizer.documentGateDidBecomeAvailable(afterReconstructionBy: relay?.registration)
+                        withExtendedLifetime(host) {}
+                    }
+                ))
             }, requestReset: { [weak relay] in relay?.connection?.requestReset() },
             logicalNewlinePlanner: logicalNewlinePlanner, tabPlanner: tabPlanner, schedule: schedule) else { return nil }
         guard let connection = PreparedInputContextConnection(adapter: adapter, view: view,

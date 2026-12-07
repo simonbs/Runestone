@@ -211,7 +211,7 @@ enum PreparedInputCommandInterpreter {
             }
             guard range.length > 0 else { return success() }
             let killed = text.substring(with: range)
-            let attempt = adapter.insertTextReporting("", replacementRange: range, isAvailable: isAvailable)
+            let attempt = adapter.insertTextReporting("", replacementRange: range, undoBehavior: .deletion, isAvailable: isAvailable)
             if attempt.outcome == .processed, attempt.failure == nil {
                 killBuffer.record(killed, appending: appendingKill, in: view)
             }
@@ -221,7 +221,10 @@ enum PreparedInputCommandInterpreter {
             return finish(adapter.applyHostEditReporting(edit, isAvailable: isAvailable))
         case "selectAll:": return finish(adapter.setSelectionReporting(NSRange(location: 0, length: text.length), isAvailable: isAvailable))
         case "deleteBackward:", "deleteForward:", "deleteWordBackward:", "deleteWordForward:":
-            if selection.length > 0 { return finish(adapter.insertTextReporting("", replacementRange: selection, isAvailable: isAvailable)) }
+            let undoBehavior: DocumentInputSession.UndoBehavior = name == "deleteBackward:" ? .typing : .deletion
+            if selection.length > 0 {
+                return finish(adapter.insertTextReporting("", replacementRange: selection, undoBehavior: undoBehavior, isAvailable: isAvailable))
+            }
             let backward = name == "deleteBackward:" || name == "deleteWordBackward:"
             let word = name == "deleteWordBackward:" || name == "deleteWordForward:"
             let origin = selection.location
@@ -234,7 +237,8 @@ enum PreparedInputCommandInterpreter {
             guard isGraphemeBoundary(target, in: text) else {
                 return .blocked(.init(reason: .invalidSelection, effect: .notApplied))
             }
-            return finish(adapter.insertTextReporting("", replacementRange: NSRange(location: min(origin, target), length: abs(target - origin)), isAvailable: isAvailable))
+            let range = NSRange(location: min(origin, target), length: abs(target - origin))
+            return finish(adapter.insertTextReporting("", replacementRange: range, undoBehavior: undoBehavior, isAvailable: isAvailable))
         default:
             break
         }

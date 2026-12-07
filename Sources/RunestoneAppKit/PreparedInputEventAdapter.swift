@@ -26,10 +26,12 @@ final class PreparedInputEventAdapter {
     final class ReconstructionReservation {
         let snapshot: NSAttributedString
         let revision: UUID
+        let selection: NSRange?
         let close: () -> Void
-        init(snapshot: NSAttributedString, revision: UUID, close: @escaping () -> Void) {
+        init(snapshot: NSAttributedString, revision: UUID, selection: NSRange? = nil, close: @escaping () -> Void) {
             self.snapshot = NSAttributedString(attributedString: snapshot)
             self.revision = revision
+            self.selection = selection
             self.close = close
         }
     }
@@ -331,6 +333,7 @@ final class PreparedInputEventAdapter {
     }
 
     func insertTextReporting(_ value: Any, replacementRange: NSRange,
+                             undoBehavior: DocumentInputSession.UndoBehavior = .standalone,
                              isWritingToolsReplacement: Bool = false,
                              isAvailable: () -> Bool = { true }) -> InputAttempt {
         perform { session in
@@ -338,7 +341,7 @@ final class PreparedInputEventAdapter {
             // losing its connection or focus during that callout.
             guard isAvailable(), let text = self.attributedInput(value),
                   !self.nestedMutationRejected, isAvailable() else { return false }
-            return session.insertText(text, replacementRange: replacementRange,
+            return session.insertText(text, replacementRange: replacementRange, undoBehavior: undoBehavior,
                                       isWritingToolsReplacement: isWritingToolsReplacement)
         }
     }
@@ -366,8 +369,10 @@ final class PreparedInputEventAdapter {
             guard self.validTabEdit(edit, in: self.view.manager.stringView.string as String),
                   let attributed = self.attributedInput(edit.replacementText), !self.nestedMutationRejected,
                   isAvailable(), session.selectedRange == selection,
-                  session.insertText(attributed, replacementRange: edit.replacementRange),
-                  session.setSelection(edit.selectedRange) else { return false }
+                  session.insertText(
+                    attributed, replacementRange: edit.replacementRange, selectedRange: edit.selectedRange,
+                    undoBehavior: !backward && edit.replacementRange == selection && edit.selectedRange.length == 0 ? .typing : .standalone
+                  ) else { return false }
             return true
         }
     }
@@ -379,8 +384,7 @@ final class PreparedInputEventAdapter {
                   self.validHostEdit(edit, in: self.view.manager.stringView.string as String),
                   let attributed = self.attributedInput(edit.replacementText),
                   !self.nestedMutationRejected, isAvailable(),
-                  session.insertText(attributed, replacementRange: edit.replacementRange),
-                  session.setSelection(edit.selectedRange) else { return false }
+                  session.insertText(attributed, replacementRange: edit.replacementRange, selectedRange: edit.selectedRange) else { return false }
             return true
         }
     }
@@ -412,7 +416,7 @@ final class PreparedInputEventAdapter {
     /// Resolve against the installed snapshot after acquiring the document gate;
     /// arbitrary insertText and marked-text payloads remain literal.
     func insertLogicalNewlineReporting(isAvailable: () -> Bool = { true }) -> InputAttempt {
-        insertLogicalBreakReporting(explicit: nil, isAvailable: isAvailable)
+        insertLogicalBreakReporting(explicit: nil, coalescesTyping: true, isAvailable: isAvailable)
     }
 
     /// The native Control-O binding follows this command with moveBackward:.
@@ -427,7 +431,8 @@ final class PreparedInputEventAdapter {
         insertLogicalBreakReporting(explicit: "\u{2028}", isAvailable: isAvailable)
     }
 
-    private func insertLogicalBreakReporting(explicit: String?, usePlanner: Bool = true, isAvailable: () -> Bool) -> InputAttempt {
+    private func insertLogicalBreakReporting(explicit: String?, usePlanner: Bool = true,
+                                             coalescesTyping: Bool = false, isAvailable: () -> Bool) -> InputAttempt {
         perform { session in
             let selection = session.selectedRange
             guard isAvailable(), !session.hasProvisionalComposition,
@@ -450,11 +455,13 @@ final class PreparedInputEventAdapter {
                     selectedRange: NSRange(location: selection.location + (ending as NSString).length, length: 0)
                 )
             }
+            let undoBehavior: DocumentInputSession.UndoBehavior =
+                coalescesTyping && edit.replacementRange == selection ? .typing : .standalone
             guard self.validLogicalNewlineEdit(edit, in: self.view.manager.stringView.string as String),
                   let attributed = self.attributedInput(edit.replacementText), !self.nestedMutationRejected,
                   isAvailable(), session.selectedRange == selection,
-                  session.insertText(attributed, replacementRange: edit.replacementRange),
-                  session.setSelection(edit.selectedRange) else { return false }
+                  session.insertText(attributed, replacementRange: edit.replacementRange, selectedRange: edit.selectedRange,
+                                     undoBehavior: undoBehavior) else { return false }
             return true
         }
     }
@@ -811,7 +818,7 @@ final class PreparedInputEventAdapter {
         }
         let revision = lease.revision
         let adopted = !nestedMutationRejected && documentRevision() == revision &&
-            session.adoptCanonicalSnapshot(lease.snapshot, revision: revision)
+            session.adoptCanonicalSnapshot(lease.snapshot, revision: revision, selection: lease.selection)
         lease.close()
         let current = documentRevision() == revision && session.installedRevisionForInput == revision
         guard adopted, current, !nestedMutationRejected, !session.hasDocumentConflict else {

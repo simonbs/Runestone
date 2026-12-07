@@ -138,6 +138,7 @@ final class PreparedInputContextConnection {
     private var activated = false
     private var dispatchDepth = 0
     private var driverDepth = 0
+    private var isDispatchingKey = false
     private var callbackDepth = 0
     private var inputActionGeneration = UUID()
     private struct PendingHistory {
@@ -531,7 +532,9 @@ final class PreparedInputContextConnection {
         let expectedGeneration = generation
         driverDepth += 1
         defer { finishDriverCall() }
+        isDispatchingKey = true
         let handled = driver.handle(event)
+        isDispatchingKey = false
         let receivedCallback = inputActionGeneration != previousAction
         let interrupted = state != .connected || focusSuspended || view.isRetired || !activated ||
             generation != expectedGeneration || self.driver !== driver
@@ -564,7 +567,9 @@ final class PreparedInputContextConnection {
         }
         driverDepth += 1
         defer { finishDriverCall() }
+        isDispatchingKey = true
         body()
+        isDispatchingKey = false
         return true
     }
 
@@ -715,7 +720,10 @@ final class PreparedInputContextConnection {
             dismissSpellingIndicator()
             let priorRevision = adapter.installedRevisionForDispatch
             let canRequestPrediction = canPredictTyping && adapter.hasProvisionalCompositionForInput() == false
-            let attempt = adapter.insertTextReporting(value, replacementRange: replacementRange)
+            let attempt = adapter.insertTextReporting(
+                value, replacementRange: replacementRange,
+                undoBehavior: isDispatchingKey && replacementRange.location == NSNotFound ? .typing : .standalone
+            )
             guard attempt.outcome == .processed, length > 0,
                   let caret = adapter.inputStateForHost()?.selection,
                   caret.length == 0, caret.location >= length else { return attempt }

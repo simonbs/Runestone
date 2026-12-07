@@ -9,6 +9,15 @@ public enum RunestoneInputReconciliationPhase {
     case afterNotification
 }
 
+/// Selection and edit geometry of a committed input change. Ranges use UTF-16.
+public struct RunestoneInputHistoryEdit {
+    public let replacementRange: NSRange
+    public let selectionBefore: NSRange
+    public let selectionAfter: NSRange
+    public let undoSelection: NSRange
+    public let coalescesTyping: Bool
+}
+
 /// A validated, already prepared document change. The framework calls these
 /// methods synchronously on the main thread, while its event reservation is
 /// still held. A publication must retain all data it needs independently of
@@ -28,12 +37,20 @@ public protocol RunestoneInputPreparedPublication: AnyObject {
     /// release the reservation until the framework subsequently calls close.
     func finish()
 
+    /// Record history context immediately before finish, while the published
+    /// change is still current. This method must not call out or mutate the document.
+    func recordHistory(_ edit: RunestoneInputHistoryEdit)
+
     /// Reconcile a publication without overwriting a newer document revision
     /// or removing unrelated undo. Before finish, finish the accepted change
     /// only if it is still current. After finish or notification, do not
     /// register its undo a second time. The host must provide phase-aware
     /// recovery even if another operation violated the reservation contract.
     func reconcile(_ phase: RunestoneInputReconciliationPhase)
+}
+
+public extension RunestoneInputPreparedPublication {
+    func recordHistory(_ edit: RunestoneInputHistoryEdit) {}
 }
 
 /// An event-scoped exclusive document reservation. The host must gate every
@@ -65,9 +82,16 @@ public enum RunestoneInputEventStart {
 public protocol RunestoneInputReconstructionReservation: AnyObject {
     var snapshot: NSAttributedString { get }
     var revision: UUID { get }
+
+    /// The selection associated with this revision for the given view, if any.
+    func selection(for source: ReadOnlyDocumentView) -> NSRange?
     /// Release the document gate synchronously and exactly once. The framework
     /// reports this gate release to its own view synchronizer.
     func close()
+}
+
+public extension RunestoneInputReconstructionReservation {
+    func selection(for source: ReadOnlyDocumentView) -> NSRange? { nil }
 }
 
 public enum RunestoneInputReconstructionStart {

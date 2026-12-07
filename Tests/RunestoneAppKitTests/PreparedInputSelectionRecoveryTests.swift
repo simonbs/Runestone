@@ -33,6 +33,27 @@ final class PreparedInputSelectionRecoveryTests: XCTestCase {
         }
     }
 
+    func testHistorySelectionIsAppliedOnceAndValidatedAgainstRestoredText() throws {
+        let fixture = try SelectionRecoveryFixture("before")
+        let restored = NSRange(location: 1, length: 2)
+        fixture.owner.snapshot = NSAttributedString(string: "A😀Z")
+        fixture.owner.revision = UUID()
+        fixture.owner.historySelection = restored
+        XCTAssertEqual(fixture.adapter.reconstructWithoutInputContext(), .processed)
+        XCTAssertEqual(fixture.adapter.selectedRangeForInput(), restored)
+
+        let moved = NSRange(location: 4, length: 0)
+        XCTAssertEqual(fixture.adapter.setSelection(moved), .processed)
+        XCTAssertEqual(fixture.adapter.reconstructWithoutInputContext(), .processed)
+        XCTAssertEqual(fixture.adapter.selectedRangeForInput(), moved)
+
+        fixture.owner.revision = UUID()
+        fixture.owner.historySelection = NSRange(location: 2, length: 0)
+        XCTAssertEqual(fixture.adapter.reconstructWithoutInputContext(), .processed)
+        XCTAssertEqual(fixture.adapter.selectedRangeForInput(), NSRange(location: 0, length: 0))
+        XCTAssertTrue(fixture.adapter.disconnectAfterQuiescing())
+    }
+
     func testReconstructionRejectsSelectionInsideCRLFOrComposedCharacter() throws {
         for invalidOffset in [4, 6] {
             let fixture = try SelectionRecoveryFixture("A😀\r\ne\u{301}Z")
@@ -86,6 +107,7 @@ private final class SelectionRecoveryOwner {
     var snapshot: NSAttributedString
     var revision = UUID()
     var preparations = 0
+    var historySelection: NSRange?
     init(_ text: String) { snapshot = NSAttributedString(string: text) }
 }
 
@@ -100,7 +122,9 @@ private final class SelectionRecoveryFixture {
         let adapter = try XCTUnwrap(PreparedInputEventAdapter(view: view, snapshot: view.content,
             initialRevision: owner.revision, documentRevision: { owner.revision }, typingAttributes: { [:] },
             beginEvent: { _ in .reserved(.init(prepare: { _ in owner.preparations += 1; return nil }, close: {})) },
-            beginReconstruction: { .reserved(.init(snapshot: owner.snapshot, revision: owner.revision, close: {})) },
+            beginReconstruction: {
+                .reserved(.init(snapshot: owner.snapshot, revision: owner.revision, selection: owner.historySelection, close: {}))
+            },
             requestReset: {}))
         self.owner = owner
         self.view = view
