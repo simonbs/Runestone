@@ -178,15 +178,9 @@ public final class RunestoneSyntaxHighlighter: RunestoneSyntaxHighlighting, @unc
                 return
             }
             completion(.success(result.sorted { lhs, rhs in
-                if lhs.range.location != rhs.range.location {
-                    return lhs.range.location < rhs.range.location
-                }
-                if lhs.range.length != rhs.range.length {
-                    return lhs.range.length > rhs.range.length
-                }
-                // Match UIKit: dotted specializations overlay generic styles even
-                // when a grammar authors its broad string rule after its key rule.
-                return lhs.name.split(separator: ".").count < rhs.name.split(separator: ".").count
+                TreeSitterCaptureOrder.precedes(
+                    lhs.range, rhs.range,
+                    bySpecificity: TreeSitterCaptureOrder.specificity(of: lhs.name) < TreeSitterCaptureOrder.specificity(of: rhs.name))
             }))
         }
         queue.addOperation(operation)

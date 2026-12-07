@@ -12,20 +12,15 @@ final class TreeSitterQueryTests: XCTestCase {
         let parser = TreeSitterParser(encoding: TSInputEncoding.preferredUTF16)
         parser.language = tree_sitter_javascript()
         let tree = try XCTUnwrap(parser.parse(text))
-        let stringView = StringView(string: text as String)
-        let cursor = TreeSitterQueryCursor(query: query, node: tree.rootNode)
-        cursor.execute()
         var checks = 0
-        let captures = cursor.validCaptures(in: stringView) {
+        let captures = query.captures(root: tree.rootNode, text: text) {
             checks += 1
             return checks >= 10
         }
         XCTAssertTrue(captures.isEmpty, "Canceled queries must not publish a partial style set.")
         XCTAssertLessThan(checks, 20, "Cancellation must stop iteration instead of traversing the remaining matches.")
 
-        let revisit = TreeSitterQueryCursor(query: query, node: tree.rootNode)
-        revisit.execute()
-        XCTAssertEqual(revisit.validCaptures(in: stringView).count, 200)
+        XCTAssertEqual(query.captures(root: tree.rootNode, text: text).count, 200)
     }
 
     func testHighlightSnapshotRetainsTreeAndPredicateTextAfterSourceReplacement() throws {
@@ -65,9 +60,7 @@ final class TreeSitterQueryTests: XCTestCase {
             let tree = try XCTUnwrap(parser.parse(string))
             XCTAssertFalse(ts_node_has_error(tree.rootNode.rawValue))
 
-            let cursor = TreeSitterQueryCursor(query: query, node: tree.rootNode)
-            cursor.execute()
-            let captures = cursor.validCaptures(in: StringView(string: string as String))
+            let captures = query.captures(root: tree.rootNode, text: string)
             XCTAssertEqual(captures.map(\.name), ["variable", "number", "number"])
             let expectedRanges = [identifier, "42", "7"].map { ByteRange(utf16Range: string.range(of: $0)) }
             XCTAssertEqual(captures.map(\.byteRange), expectedRanges)

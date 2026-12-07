@@ -26,10 +26,7 @@ final class TreeSitterHighlightSnapshot {
             guard !isCancelled() else {
                 return []
             }
-            let cursor = TreeSitterQueryCursor(query: layer.query, node: layer.tree.rootNode)
-            cursor.setQueryRange(range)
-            cursor.execute()
-            captures += cursor.validCaptures(in: stringView, isCancelled: isCancelled)
+            captures += layer.query.captures(root: layer.tree.rootNode, text: stringView.string, range: range, isCancelled: isCancelled)
         }
         guard !isCancelled() else {
             return []

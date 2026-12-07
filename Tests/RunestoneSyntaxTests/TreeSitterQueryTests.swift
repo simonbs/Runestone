@@ -64,6 +64,28 @@ final class TreeSitterQueryTests: XCTestCase {
         XCTAssertEqual(ranges, [0..<24, 6..<24, 14..<24, 18..<22, 24..<32, 30..<32])
     }
 
+    func testInjectionLanguageAppliesToEveryContentCaptureInItsMatch() throws {
+        let source = "[a, javascript, x, y]; [b, css, u, v]" as NSString
+        let query = try TreeSitterQuery(source: """
+        ((array
+          . (identifier) @_helper
+          . (identifier) @injection.language
+          . (identifier) @injection.content
+          . (identifier) @injection.content .)
+         (#set! injection.language "fallback"))
+        """, language: tree_sitter_javascript())
+        let tree = try parse(source)
+        defer { ts_tree_delete(tree) }
+        let injections = query.injections(root: ts_tree_root_node(tree), text: source)
+        XCTAssertEqual(injections.map(\.language), ["javascript", "javascript", "css", "css"])
+        let contents = injections.map { injection in
+            let start = Int(ts_node_start_byte(injection.node)) / 2
+            let end = Int(ts_node_end_byte(injection.node)) / 2
+            return source.substring(with: NSRange(location: start, length: end - start))
+        }
+        XCTAssertEqual(contents, ["x", "y", "u", "v"])
+    }
+
     private func parse(_ source: NSString) throws -> OpaquePointer {
         let parser = try XCTUnwrap(ts_parser_new())
         defer { ts_parser_delete(parser) }

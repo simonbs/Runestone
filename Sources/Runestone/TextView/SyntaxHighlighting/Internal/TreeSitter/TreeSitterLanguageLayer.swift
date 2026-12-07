@@ -112,10 +112,7 @@ extension TreeSitterLanguageLayer {
         guard let injectionsQuery = language.injectionsQuery, let node = tree?.rootNode else {
             return
         }
-        let queryCursor = TreeSitterQueryCursor(query: injectionsQuery, node: node)
-        queryCursor.execute()
-        let captures = queryCursor.validCaptures(in: queryStringView)
-        let injectedLanguages = injectedLanguages(from: captures)
+        let injectedLanguages = injectionsQuery.injections(root: node, text: queryStringView.string)
         for injectedLanguage in injectedLanguages {
             if let childLanguageLayer = childLanguageLayer(withID: injectedLanguage.id, forLanguageNamed: injectedLanguage.languageName) {
                 childLanguageLayer.queryStringView = queryStringView
@@ -159,10 +156,7 @@ extension TreeSitterLanguageLayer {
         guard let highlightsQuery = language.highlightsQuery else {
             return []
         }
-        let queryCursor = TreeSitterQueryCursor(query: highlightsQuery, node: tree.rootNode)
-        queryCursor.setQueryRange(range)
-        queryCursor.execute()
-        let captures = queryCursor.validCaptures(in: queryStringView)
+        let captures = highlightsQuery.captures(root: tree.rootNode, text: queryStringView.string, range: range)
         let capturesInChildren = childLanguageLayerStore.allLayers.reduce(into: []) { $0 += $1.allValidCaptures(in: range) }
         return captures + capturesInChildren
     }
@@ -194,10 +188,7 @@ private extension TreeSitterLanguageLayer {
             childLanguageLayerStore.removeAll()
             return LineChangeSet()
         }
-        let injectionsQueryCursor = TreeSitterQueryCursor(query: injectionsQuery, node: node)
-        injectionsQueryCursor.execute()
-        let captures = injectionsQueryCursor.validCaptures(in: stringView)
-        let injectedLanguages = injectedLanguages(from: captures)
+        let injectedLanguages = injectionsQuery.injections(root: node, text: stringView.string)
         let capturedIDs = Set(injectedLanguages.map(\.id))
         let currentIDs = childLanguageLayerStore.allIDs
         for id in currentIDs {
@@ -247,21 +238,6 @@ private extension TreeSitterLanguageLayer {
             child.updateUntouchedTree(after: edit)
         }
     }
-
-    private func injectedLanguages(from captures: [TreeSitterCapture]) -> [TreeSitterInjectedLanguage] {
-        let mapper = TreeSitterInjectedLanguageMapper(captures: captures)
-        mapper.delegate = self
-        return mapper.map()
-    }
-}
-
-// MARK: - TreeSitterInjectedLanguageMapperDelegate
-extension TreeSitterLanguageLayer: TreeSitterInjectedLanguageMapperDelegate {
-    func treeSitterInjectedLanguageMapper(_ mapper: TreeSitterInjectedLanguageMapper, textIn textRange: TreeSitterTextRange) -> String? {
-        let byteRange = ByteRange(from: textRange.startByte, to: textRange.endByte)
-        let range = NSRange(byteRange)
-        return queryStringView.substring(in: range)
-    }
 }
 
 // MARK: - Debugging Language Layers
@@ -306,28 +282,6 @@ extension TreeSitterLanguageLayer {
 extension TreeSitterLanguageLayer: CustomDebugStringConvertible {
     var debugDescription: String {
         "[TreeSitterLanguageLayer node=\(tree?.rootNode.debugDescription ?? "") childLanguageLayers=\(childLanguageLayerStore)]"
-    }
-}
-
-extension TreeSitterCapture {
-    static func captureLayerSorting(_ lhs: TreeSitterCapture, _ rhs: TreeSitterCapture) -> Bool {
-        // We sort the captures by three parameters:
-        // 1. The location. Captures that are early in the text should be sorted first.
-        // 2. The length of the capture. If two captures start at the same location, then we sort the longest capture first.
-        //    Short captures that start at that location adds another "layer" of capturing on top of a previous capture.
-        // 3. The number of components in the name. E.g. "variable.builtin" is sorted after "variable" as the styling of "variable.builtin"
-        //    should be applied after applying the styling of "variable", since it's a specialization.
-        if lhs.byteRange.location < rhs.byteRange.location {
-            return true
-        } else if lhs.byteRange.location > rhs.byteRange.location {
-            return false
-        } else if lhs.byteRange.length > rhs.byteRange.length {
-            return true
-        } else if lhs.byteRange.length < rhs.byteRange.length {
-            return false
-        } else {
-            return lhs.nameComponentCount < rhs.nameComponentCount
-        }
     }
 }
 
