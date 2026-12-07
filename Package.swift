@@ -21,7 +21,8 @@ let package = Package(
         .target(name: "Runestone", dependencies: [
             "TreeSitter",
             "TreeSitterSupport",
-            "RunestoneEngine"
+            "RunestoneEngine",
+            "RunestoneSyntax"
         ], resources: [
             .copy("PrivacyInfo.xcprivacy"),
             .process("TextView/Appearance/Theme.xcassets")

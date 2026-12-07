@@ -1,3 +1,4 @@
+@_spi(RunestoneInternals) import RunestoneSyntax
 import TreeSitter
 
 final class TreeSitterQueryCursor {
@@ -25,7 +26,7 @@ final class TreeSitterQueryCursor {
     func execute() {
         if !haveExecuted {
             haveExecuted = true
-            ts_query_cursor_exec(pointer, query.pointer, node.rawValue)
+            ts_query_cursor_exec(pointer, query.compiled.pointer, node.rawValue)
         }
     }
 
@@ -39,25 +40,16 @@ final class TreeSitterQueryCursor {
             let matchIndex = match.pattern_index
             let captureCount = Int(match.capture_count)
             let captureBuffer = UnsafeBufferPointer<TSQueryCapture>(start: match.captures, count: captureCount)
-            var captures: [TreeSitterCapture] = []
+            let pattern = query.compiled.pattern(at: matchIndex)
+            guard pattern.matches(captureBuffer, text: stringView.string) else { continue }
             for capture in captureBuffer {
                 guard !isCancelled() else {
                     return []
                 }
                 let node = TreeSitterNode(node: capture.node)
-                let captureName = query.captureName(forId: capture.index)
-                let predicates = query.predicates(forPatternIndex: UInt32(match.pattern_index))
-                captures.append(TreeSitterCapture(node: node, index: capture.index, name: captureName, predicates: predicates))
-            }
-            let match = TreeSitterQueryMatch(captures: captures)
-            let evaluator = TreeSitterTextPredicatesEvaluator(match: match, stringView: stringView)
-            for capture in captures {
-                guard !isCancelled() else {
-                    return []
-                }
-                if capture.byteRange.length > 0 && evaluator.evaluatePredicates(in: capture) {
-                    result.append((matchIndex, capture))
-                }
+                guard node.byteRange.length > 0 else { continue }
+                result.append((matchIndex, TreeSitterCapture(
+                    node: node, name: query.compiled.captureName(forId: capture.index), properties: pattern.properties)))
             }
         }
         // Contextual patterns often finish before generic captures of their children.
