@@ -14,7 +14,10 @@ final class LineNumberView: UIView, ReusableView {
             titleLabel.font
         }
         set {
-            titleLabel.font = newValue
+            if titleLabel.font != newValue {
+                titleLabel.font = newValue
+                setNeedsLayout()
+            }
         }
     }
     var text: String? {
@@ -22,7 +25,10 @@ final class LineNumberView: UIView, ReusableView {
             titleLabel.text
         }
         set {
-            titleLabel.text = newValue
+            if titleLabel.text != newValue {
+                titleLabel.text = newValue
+                setNeedsLayout()
+            }
         }
     }
 
@@ -44,6 +50,13 @@ final class LineNumberView: UIView, ReusableView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let size = titleLabel.intrinsicContentSize
-        titleLabel.frame = CGRect(x: 0, y: 0, width: bounds.width, height: size.height)
+        // UILabel ignores trailing spaces for right alignment. Preserve their
+        // advance so custom labels can leave a column blank.
+        var width = bounds.width
+        if let text, text.hasSuffix(" ") {
+            let spaces = String(text.reversed().prefix { $0 == " " }) as NSString
+            width = max(0, width - spaces.size(withAttributes: [.font: font]).width)
+        }
+        titleLabel.frame = CGRect(x: 0, y: 0, width: width, height: size.height)
     }
 }

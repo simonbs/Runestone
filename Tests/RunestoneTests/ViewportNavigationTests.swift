@@ -307,6 +307,19 @@ final class NavigationHighlightTheme: Theme {
 }
 
 extension ViewportNavigationTests {
+    func testTrailingSpacesReserveGutterColumnsAndResetOnReuse() throws {
+        let view = LineNumberView(frame: CGRect(x: 0, y: 0, width: 100, height: 24))
+        view.font = .monospacedSystemFont(ofSize: 16, weight: .regular)
+        view.text = "42  "
+        view.layoutIfNeeded()
+        let label = try XCTUnwrap(view.subviews.first as? UILabel)
+        let advance = ("  " as NSString).size(withAttributes: [.font: view.font]).width
+        XCTAssertEqual(label.frame.width, 100 - advance, accuracy: 0.5)
+        view.text = "42 X"
+        view.layoutIfNeeded()
+        XCTAssertEqual(label.frame.width, 100)
+    }
+
     func testDecorationsFollowWrappedLinesAndResetWithoutChangingTheText() throws {
         let view = try makeTextView()
         let input = try textInput(in: view)
