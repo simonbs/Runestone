@@ -305,3 +305,55 @@ final class NavigationHighlightTheme: Theme {
         highlightName == "string" ? .monospacedSystemFont(ofSize: 34, weight: .regular) : nil
     }
 }
+
+extension ViewportNavigationTests {
+    func testDecorationsFollowWrappedLinesAndResetWithoutChangingTheText() throws {
+        let view = try makeTextView()
+        let input = try textInput(in: view)
+        let text = "heading\n" + String(repeating: "wide ", count: 18) + "\n\nend"
+        view.text = text
+        view.showLineNumbers = true
+        view.gutterMinimumCharacterCount = 5
+        view.lineDecorations = [
+            0: LineDecoration(gutterText: ""),
+            1: LineDecoration(gutterText: "A120", backgroundColor: .orange),
+            2: LineDecoration(backgroundColor: .blue)
+        ]
+        settleLayout(view, input: input)
+        let backgrounds = input.subviews.compactMap { $0 as? LineBackgroundView }
+        let wide = try XCTUnwrap(backgrounds.first { $0.backgroundColor == .orange })
+        let empty = try XCTUnwrap(backgrounds.first { $0.backgroundColor == .blue })
+        XCTAssertGreaterThan(wide.frame.height, empty.frame.height)
+        XCTAssertEqual(wide.frame.maxY, empty.frame.minY, accuracy: 0.5)
+        XCTAssertEqual(wide.gutter.frame.width, view.gutterWidth, accuracy: 0.5)
+        XCTAssertEqual(wide.frame.width + wide.gutter.frame.width, view.bounds.width, accuracy: 0.5)
+        let gutter = try XCTUnwrap(wide.gutter.superview)
+        let labels = gutter.subviews.flatMap { $0.subviews }.compactMap { $0 as? LineNumberView }
+        XCTAssertEqual(Set(labels.compactMap(\.text)), ["", "A120", "3", "4"])
+        XCTAssertEqual(view.text, text)
+        view.isLineWrappingEnabled = false
+        settleLayout(view, input: input)
+        view.contentOffset.x = 50
+        settleLayout(view, input: input)
+        XCTAssertEqual(wide.frame.minX, view.contentOffset.x + view.gutterWidth, accuracy: 0.5)
+        XCTAssertEqual(wide.frame.height, empty.frame.height, accuracy: 0.5)
+        view.lineDecorations = [:]
+        settleLayout(view, input: input)
+        XCTAssertNil(wide.superview)
+        XCTAssertNil(wide.gutter.superview)
+        XCTAssertEqual(Set(labels.compactMap(\.text)), ["1", "2", "3", "4"])
+    }
+
+    func testDecoratedLinesLeavingTheViewportDoNotLeakIntoReusedRows() throws {
+        let view = try makeTextView()
+        let input = try textInput(in: view)
+        view.lineDecorations = [0: LineDecoration(backgroundColor: .orange)]
+        settleLayout(view, input: input)
+        let background = try XCTUnwrap(input.subviews.compactMap { $0 as? LineBackgroundView }.first)
+        view.scrollRangeToVisible(NSRange(location: view.text.utf16.count, length: 0))
+        settleLayout(view, input: input)
+        XCTAssertNil(background.superview)
+        XCTAssertNil(background.gutter.superview)
+        XCTAssertFalse(input.subviews.contains { $0 is LineBackgroundView })
+    }
+}

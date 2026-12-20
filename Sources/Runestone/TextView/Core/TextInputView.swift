@@ -634,6 +634,15 @@ final class TextInputView: UIView, UITextInput {
             }
         }
     }
+    var lineDecorations: [Int: LineDecoration] {
+        get { layoutManager.lineDecorations }
+        set {
+            layoutManager.lineDecorations = newValue
+            layoutManager.setNeedsLayout()
+            setNeedsLayout()
+        }
+    }
+
     var gutterMinimumCharacterCount: Int = 1 {
         didSet {
             if gutterMinimumCharacterCount != oldValue {

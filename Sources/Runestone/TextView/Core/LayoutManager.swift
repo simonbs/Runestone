@@ -305,6 +305,8 @@ final class LayoutManager {
     private let gutterDimmingLayer = CALayer()
     private let foldingButtonReuseQueue = ViewReuseQueue<Int, FoldingGutterButton>()
     private var lineFragmentViewReuseQueue = ViewReuseQueue<LineFragmentID, LineFragmentView>()
+    var lineDecorations: [Int: LineDecoration] = [:]
+    private let lineBackgrounds = ViewReuseQueue<DocumentLineNodeID, LineBackgroundView>()
     private var lineNumberLabelReuseQueue = ViewReuseQueue<DocumentLineNodeID, LineNumberView>()
     private var visibleLineIDs: Set<DocumentLineNodeID> = []
     private let linesContainerView = UIView()
@@ -679,6 +681,7 @@ extension LayoutManager {
                 contentOffsetAdjustmentY += adjustment
             }
             layoutGutterItems(for: line)
+            layoutBackground(for: line)
             // Layout line fragments ("sublines") in the line until we have filled the viewport.
             let lineYPosition = line.yPosition
             let lineFragmentControllers = lineController.lineFragmentControllers(in: insetViewport)
@@ -730,6 +733,7 @@ extension LayoutManager {
             let lineController = lineControllerStorage[disappearedLineID]
             lineController?.cancelSyntaxHighlighting()
         }
+        lineBackgrounds.enqueueViews(withKeys: disappearedLineIDs)
         lineNumberLabelReuseQueue.enqueueViews(withKeys: disappearedLineIDs)
         lineFragmentViewReuseQueue.enqueueViews(withKeys: disappearedLineFragmentIDs)
         let visibleFoldRows = Set(appearedLineIDs.compactMap { lineControllerStorage[$0]?.line.index })
@@ -743,6 +747,29 @@ extension LayoutManager {
         }
     }
 
+    private func layoutBackground(for line: DocumentLineNode) {
+        guard let color = lineDecorations[line.index]?.backgroundColor else {
+            if lineBackgrounds.visibleViews[line.id] != nil {
+                lineBackgrounds.enqueueViews(withKeys: [line.id])
+            }
+            return
+        }
+        let background = lineBackgrounds.dequeueView(forKey: line.id)
+        if background.superview !== textInputView {
+            textInputView?.insertSubview(background, belowSubview: lineSelectionBackgroundView)
+        }
+        if background.gutter.superview !== gutterContainerView {
+            gutterContainerView.insertSubview(background.gutter, belowSubview: gutterSelectionBackgroundView)
+        }
+        let top = textContainerInset.top + line.yPosition
+        let width = safeAreaInsets.left + gutterWidthService.gutterWidth
+        let height = line.data.lineHeight
+        background.backgroundColor = color
+        background.frame = CGRect(x: viewport.minX + width, y: top, width: max(0, scrollViewWidth - width), height: height)
+        background.gutter.backgroundColor = color
+        background.gutter.frame = CGRect(x: 0, y: top, width: width, height: height)
+    }
+
     private func layoutLineNumberView(for line: DocumentLineNode) {
         let lineNumberView = lineNumberLabelReuseQueue.dequeueView(forKey: line.id)
         if lineNumberView.superview == nil {
@@ -753,7 +780,7 @@ extension LayoutManager {
         let xPosition = safeAreaInsets.left + gutterWidthService.gutterLeadingPadding
         let fragmentHeight = firstFragmentHeight(for: lineController)
         let yPosition = textContainerInset.top + line.yPosition + (fragmentHeight - fontLineHeight) / 2
-        lineNumberView.text = "\(line.index + 1)"
+        lineNumberView.text = lineDecorations[line.index]?.gutterText ?? "\(line.index + 1)"
         lineNumberView.font = theme.lineNumberFont
         lineNumberView.textColor = theme.lineNumberColor
         lineNumberView.frame = CGRect(x: xPosition, y: yPosition, width: gutterWidthService.lineNumberWidth, height: fontLineHeight)

@@ -430,6 +430,15 @@ open class TextView: UIScrollView {
             textInputView.showLineNumbers = newValue
         }
     }
+    /// Presentation overrides keyed by zero-based logical line index. Indices are
+    /// absolute and do not track edits. Assign a new mapping when lines move.
+    /// Custom gutter labels use the existing line number font and alignment.
+    /// Set ``gutterMinimumCharacterCount`` to accommodate the widest label.
+    public var lineDecorations: [Int: LineDecoration] {
+        get { textInputView.lineDecorations }
+        set { textInputView.lineDecorations = newValue }
+    }
+
     /// Highlight the selected lines. A read-only view can show a selection without keyboard focus.
     /// While editing, a nonempty selection only highlights the gutter alongside the system selection.
     public var lineSelectionDisplayType: LineSelectionDisplayType {
