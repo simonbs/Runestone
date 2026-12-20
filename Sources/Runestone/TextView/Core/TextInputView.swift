@@ -634,6 +634,10 @@ final class TextInputView: UIView, UITextInput {
             }
         }
     }
+    var visibleLineFrames: [Int: CGRect] {
+        layoutManager.visibleLineFrames
+    }
+
     var lineDecorations: [Int: LineDecoration] {
         get { layoutManager.lineDecorations }
         set {

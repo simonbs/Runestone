@@ -747,6 +747,19 @@ extension LayoutManager {
         }
     }
 
+    var visibleLineFrames: [Int: CGRect] {
+        var frames: [Int: CGRect] = [:]
+        for id in visibleLineIDs {
+            guard let line = lineControllerStorage[id]?.line else { continue }
+            let frame = CGRect(x: viewport.minX, y: textContainerInset.top + line.yPosition,
+                               width: viewport.width, height: line.data.lineHeight)
+            if frame.intersects(viewport) {
+                frames[line.index] = frame
+            }
+        }
+        return frames
+    }
+
     private func layoutBackground(for line: DocumentLineNode) {
         guard let color = lineDecorations[line.index]?.backgroundColor else {
             if lineBackgrounds.visibleViews[line.id] != nil {

@@ -430,6 +430,13 @@ open class TextView: UIScrollView {
             textInputView.showLineNumbers = newValue
         }
     }
+    /// Frames of visible logical lines from the latest layout, keyed by zero-based line index.
+    /// In the text view's coordinate system, each frame spans the viewport width, including
+    /// the gutter, and the full laid-out height of the line, including wrapped fragments.
+    public var visibleLineFrames: [Int: CGRect] {
+        textInputView.visibleLineFrames
+    }
+
     /// Presentation overrides keyed by zero-based logical line index. Indices are
     /// absolute and do not track edits. Assign a new mapping when lines move.
     /// Custom gutter labels use the existing line number font and alignment.

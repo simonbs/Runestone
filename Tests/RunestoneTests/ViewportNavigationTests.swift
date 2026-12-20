@@ -323,6 +323,8 @@ extension ViewportNavigationTests {
         let backgrounds = input.subviews.compactMap { $0 as? LineBackgroundView }
         let wide = try XCTUnwrap(backgrounds.first { $0.backgroundColor == .orange })
         let empty = try XCTUnwrap(backgrounds.first { $0.backgroundColor == .blue })
+        XCTAssertEqual(view.visibleLineFrames[1]?.height, wide.frame.height)
+        XCTAssertEqual(view.visibleLineFrames[2]?.minY, empty.frame.minY)
         XCTAssertGreaterThan(wide.frame.height, empty.frame.height)
         XCTAssertEqual(wide.frame.maxY, empty.frame.minY, accuracy: 0.5)
         XCTAssertEqual(wide.gutter.frame.width, view.gutterWidth, accuracy: 0.5)
@@ -335,6 +337,8 @@ extension ViewportNavigationTests {
         settleLayout(view, input: input)
         view.contentOffset.x = 50
         settleLayout(view, input: input)
+        XCTAssertEqual(view.visibleLineFrames[1]?.minX, view.contentOffset.x)
+        XCTAssertEqual(view.visibleLineFrames[1]?.width, view.bounds.width)
         XCTAssertEqual(wide.frame.minX, view.contentOffset.x + view.gutterWidth, accuracy: 0.5)
         XCTAssertEqual(wide.frame.height, empty.frame.height, accuracy: 0.5)
         view.lineDecorations = [:]
@@ -352,6 +356,7 @@ extension ViewportNavigationTests {
         let background = try XCTUnwrap(input.subviews.compactMap { $0 as? LineBackgroundView }.first)
         view.scrollRangeToVisible(NSRange(location: view.text.utf16.count, length: 0))
         settleLayout(view, input: input)
+        XCTAssertNil(view.visibleLineFrames[0])
         XCTAssertNil(background.superview)
         XCTAssertNil(background.gutter.superview)
         XCTAssertFalse(input.subviews.contains { $0 is LineBackgroundView })
