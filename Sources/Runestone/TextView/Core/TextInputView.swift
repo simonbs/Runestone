@@ -4,6 +4,8 @@ import RunestoneEngine
 import UIKit
 
 protocol TextInputViewDelegate: AnyObject {
+    @available(iOS 16, *)
+    func textInputView(_ view: TextInputView, menuFor range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu?
     func textInputViewWritingToolsWillPresent(_ view: TextInputView)
     func textInputViewWritingToolsDidDismiss(_ view: TextInputView)
     func textInputViewWritingToolsWillBegin(_ view: TextInputView)
@@ -2456,6 +2458,11 @@ extension TextInputView: IndentControllerDelegate {
 
 // MARK: - EditMenuControllerDelegate
 extension TextInputView: EditMenuControllerDelegate {
+    @available(iOS 16, *)
+    func editMenuController(_ controller: EditMenuController, menuFor range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+        delegate?.textInputView(self, menuFor: range, suggestedActions: suggestedActions)
+    }
+
     func editMenuController(_ controller: EditMenuController, spellingSuggestionsFor range: NSRange) -> [SpellingSuggestion] {
         spellingSuggestions(in: range)
     }

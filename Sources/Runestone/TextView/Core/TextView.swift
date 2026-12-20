@@ -1584,6 +1584,11 @@ private extension TextView {
 
 // MARK: - TextInputViewDelegate
 extension TextView: TextInputViewDelegate {
+    @available(iOS 16, *)
+    func textInputView(_ view: TextInputView, menuFor range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+        editorDelegate?.textView(self, editMenuForTextIn: range, suggestedActions: suggestedActions)
+    }
+
     func textInputViewWillBeginEditing(_ view: TextInputView) {
         guard isEditable else {
             return

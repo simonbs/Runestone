@@ -3,6 +3,24 @@ import XCTest
 
 @available(iOS 16, *)
 final class UITextSearchingHelperTests: XCTestCase {
+    func testReadOnlySearchPreventsReplacementEvenWhenDelegateApproves() {
+        let view = TextView()
+        view.editorDelegate = self
+        view.text = "abc"
+        let helper = UITextSearchingHelper()
+        helper.textView = view
+        let range = IndexedRange(NSRange(location: 0, length: 1))
+        helper.decorate(foundTextRange: range, document: nil, usingStyle: .highlighted)
+        XCTAssertTrue(helper.supportsTextReplacement)
+        view.isEditable = false
+        XCTAssertFalse(helper.supportsTextReplacement)
+        XCTAssertFalse(helper.shouldReplace(foundTextRange: range, document: nil, withText: "z"))
+        helper.replace(foundTextRange: range, document: nil, withText: "z")
+        XCTAssertEqual(view.text, "abc")
+        view.isEditable = true
+        XCTAssertTrue(helper.shouldReplace(foundTextRange: range, document: nil, withText: "z"))
+    }
+
     func testDecorationsAreBatchedAndKeepUnrelatedHighlights() {
         let textView = TextView()
         textView.text = String(repeating: "a", count: 1_001)

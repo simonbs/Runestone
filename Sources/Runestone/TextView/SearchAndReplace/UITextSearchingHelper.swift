@@ -60,7 +60,7 @@ final class UITextSearchingHelper: NSObject {
 @available(iOS 16, *)
 extension UITextSearchingHelper: UITextSearching {
     var supportsTextReplacement: Bool {
-        true
+        textView?.isEditable == true
     }
 
     var selectedTextRange: UITextRange? {
@@ -120,20 +120,32 @@ extension UITextSearchingHelper: UITextSearching {
     }
 
     func replaceAll(queryString: String, options: UITextSearchOptions, withText replacementText: String) {
+        guard supportsTextReplacement else {
+            return
+        }
         performTextSearch(for: queryString, options: options) { searchResults in
             let replacements = searchResults.map { BatchReplaceSet.Replacement(range: $0.range, text: replacementText) }
             let batchReplaceSet = BatchReplaceSet(replacements: replacements)
             DispatchQueue.main.sync {
+                guard self.supportsTextReplacement else {
+                    return
+                }
                 self._textView.replaceText(in: batchReplaceSet)
             }
         }
     }
 
     func replace(foundTextRange: UITextRange, document: AnyHashable??, withText replacementText: String) {
+        guard supportsTextReplacement else {
+            return
+        }
         _textView.replace(foundTextRange, withText: replacementText)
     }
 
     func shouldReplace(foundTextRange: UITextRange, document: AnyHashable??, withText replacementText: String) -> Bool {
+        guard supportsTextReplacement else {
+            return false
+        }
         guard let foundTextRange = foundTextRange as? IndexedRange else {
             // iOS 16 beta 2 will call this function when presenting the find/replace navigator and pass <uninitialized> to foundTextRange. If we return false in this case, the find/replace UI will not be shown, so we need to return true when we can't convert the UITextRange to an IndexedRange.
             return true

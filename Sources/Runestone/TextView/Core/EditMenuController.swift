@@ -43,6 +43,8 @@ struct SpellingWordAction {
 }
 
 protocol EditMenuControllerDelegate: AnyObject {
+    @available(iOS 16, *)
+    func editMenuController(_ controller: EditMenuController, menuFor range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu?
     func editMenuController(_ controller: EditMenuController, spellingSuggestionsFor range: NSRange) -> [SpellingSuggestion]
     func editMenuController(_ controller: EditMenuController, spellingWordActionsFor range: NSRange) -> [SpellingWordAction]
     func editMenuController(_ controller: EditMenuController, perform action: SpellingWordAction)
@@ -194,6 +196,10 @@ final class EditMenuController: NSObject {
             if let replaceAction = replaceActionIfAvailable(for: range) {
                 actions.append(replaceAction)
             }
+        }
+        if #available(iOS 16, *), !spellingOnly,
+           let menu = delegate?.editMenuController(self, menuFor: range, suggestedActions: actions) {
+            return menu
         }
         return UIMenu(children: actions)
     }

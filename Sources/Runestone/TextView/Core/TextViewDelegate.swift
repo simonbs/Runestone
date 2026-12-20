@@ -1,7 +1,12 @@
-import Foundation
+import UIKit
 
 /// The methods for receiving editing-related messages for the text view.
 public protocol TextViewDelegate: AnyObject {
+    /// Customize the edit menu for a UTF-16 range. Suggested actions include the
+    /// standard system and editor actions. Return nil to keep the default menu.
+    @available(iOS 16, *)
+    func textView(_ textView: TextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu?
+
     /// Writing Tools is about to present its panel, including the initial chooser before a session starts.
     /// The text view is already marked presented. Use this to hide accessory UI while the panel is visible.
     func textViewWritingToolsWillPresent(_ textView: TextView)
@@ -124,6 +129,11 @@ public protocol TextViewDelegate: AnyObject {
 }
 
 public extension TextViewDelegate {
+    @available(iOS 16, *)
+    func textView(_ textView: TextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+        nil
+    }
+
     func textView(_ textView: TextView, shouldCheckSpellingIn range: NSRange) -> Bool {
         true
     }
