@@ -634,6 +634,18 @@ final class TextInputView: UIView, UITextInput {
             }
         }
     }
+    var fixedLineHeights: [CGFloat] {
+        get { contentSizeService.fixedLineHeights }
+        set {
+            guard newValue.isEmpty || (newValue.count == lineManager.lineCount && newValue.allSatisfy({ $0.isFinite && $0 > 0 })) else {
+                return
+            }
+            contentSizeService.setFixedLineHeights(newValue)
+            layoutManager.setNeedsLayout()
+            setNeedsLayout()
+        }
+    }
+
     var visibleLineFrames: [Int: CGRect] {
         layoutManager.visibleLineFrames
     }
@@ -817,6 +829,7 @@ final class TextInputView: UIView, UITextInput {
         }
         set {
             if newValue != stringView.string {
+                contentSizeService.setFixedLineHeights([])
                 stopWritingTools()
                 markedTextUndoState = nil
                 markedRange = nil
@@ -1255,6 +1268,7 @@ final class TextInputView: UIView, UITextInput {
     }
 
     func setState(_ state: TextViewState, addUndoAction: Bool = false) {
+        contentSizeService.setFixedLineHeights([])
         stopWritingTools()
         markedTextUndoState = nil
         markedRange = nil
@@ -1909,6 +1923,7 @@ extension TextInputView {
         guard UTF16TextRange.isValid(range, in: string), isStillValid() else {
             return false
         }
+        contentSizeService.setFixedLineHeights([])
         layoutManager.cancelFoldingAnimation()
         revealFoldedRange(range)
         lineManager.setCollapsedLineRanges([])

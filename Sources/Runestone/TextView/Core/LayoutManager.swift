@@ -237,13 +237,14 @@ final class LayoutManager {
         }
     }
     var lineHeightMultiplier: CGFloat = 1
+    static let unwrappedLineWidth: CGFloat = 10_000
     var constrainingLineWidth: CGFloat {
         if isLineWrappingEnabled {
             return scrollViewWidth - leadingLineSpacing - textContainerInset.right - safeAreaInsets.left - safeAreaInsets.right
         } else {
             // Rendering multiple very long lines is very expensive. In order to let the editor remain useable,
             // we set a very high maximum line width when line wrapping is disabled.
-            return 10_000
+            return Self.unwrappedLineWidth
         }
     }
     var usesAttributedMarkedText = false {
@@ -674,8 +675,8 @@ extension LayoutManager {
             // it above the viewport. There is no real text at that estimated position:
             // relocate to its actual tail before displaying any frames.
             if appearedLineIDs.count == 1 && lineController.isFinishedTypesetting
-                && line.yPosition + lineSize.height <= insetViewport.minY {
-                let correctedTop = max(line.yPosition, line.yPosition + lineSize.height - viewport.height)
+                && line.yPosition + line.data.lineHeight <= insetViewport.minY {
+                let correctedTop = max(line.yPosition, line.yPosition + line.data.lineHeight - viewport.height)
                 let adjustment = correctedTop - insetViewport.minY
                 viewport.origin.y += adjustment
                 contentOffsetAdjustmentY += adjustment
@@ -714,8 +715,11 @@ extension LayoutManager {
             } else {
                 lineController.setMarkedTextOnLineFragments(nil)
             }
-            let stoppedGeneratingLineFragments = lineFragmentControllers.isEmpty
-            if !stoppedGeneratingLineFragments && line.index < lineManager.lineCount - 1 {
+            // The viewport can start inside the blank tail of a padded line.
+            // Advance past that space even when none of its text is visible.
+            let padded = !contentSizeService.fixedLineHeights.isEmpty
+            if padded { maxY = line.yPosition + line.data.lineHeight }
+            if (padded || !lineFragmentControllers.isEmpty) && line.index < lineManager.lineCount - 1 {
                 nextLine = lineManager.nextVisibleLine(after: line)
             } else {
                 nextLine = nil

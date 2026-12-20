@@ -1,4 +1,5 @@
-import Foundation
+import RunestoneEngine
+import UIKit
 
 /// Encapsulates the bare informations needed to do syntax highlighting in a text view.
 ///
@@ -67,5 +68,36 @@ private extension TextViewState {
         detectedIndentStrategy = languageMode.detectIndentStrategy()
         let lineEndingDetector = LineEndingDetector(lineManager: lineManager, stringView: stringView)
         detectedLineEndings = lineEndingDetector.detect()
+    }
+}
+
+extension TextViewState {
+    /// Measures every logical line with the plain text typesetter, including the final empty line.
+    /// Pass the available text width after subtracting the gutter and insets, or nil to disable wrapping.
+    /// Use on a background queue before installing this state. Syntax-dependent fonts are not applied.
+    public func measureLineHeights(constrainedTo width: CGFloat?,
+                                   lineBreakMode: LineBreakMode = .byWordWrapping,
+                                   lineHeightMultiplier: CGFloat = 1,
+                                   indentStrategy: IndentStrategy = .tab(length: 2),
+                                   kern: CGFloat = 0) -> [CGFloat] {
+        let tabWidth = TabWidthMeasurer.tabWidth(tabLength: indentStrategy.tabLength, font: theme.font)
+        let attributes = DefaultStringAttributes(textColor: theme.textColor, font: theme.font, kern: kern, tabWidth: tabWidth)
+        let typesetter = LineTypesetter(lineID: "measurement")
+        typesetter.constrainingWidth = max(1, width ?? LayoutManager.unwrappedLineWidth)
+        typesetter.lineBreakMode = lineBreakMode
+        typesetter.lineFragmentHeightMultiplier = lineHeightMultiplier
+        var heights: [CGFloat] = []
+        heights.reserveCapacity(lineManager.lineCount)
+        let iterator = lineManager.createLineIterator()
+        while let line = iterator.next() {
+            let range = NSRange(location: line.location, length: line.data.totalLength)
+            let text = NSMutableAttributedString(string: stringView.string.substring(with: range))
+            attributes.apply(to: text)
+            typesetter.reset()
+            typesetter.prepareToTypeset(text)
+            typesetter.typeset(.toLocation(text.length))
+            heights.append(typesetter.estimatedLineHeight(fragmentHeight: theme.font.totalLineHeight))
+        }
+        return heights
     }
 }

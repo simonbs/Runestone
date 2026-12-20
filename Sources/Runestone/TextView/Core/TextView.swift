@@ -41,6 +41,7 @@ open class TextView: UIScrollView {
     /// A Boolean value that indicates whether the text view is editable.
     public var isEditable = true {
         didSet {
+            if isEditable && !fixedLineHeights.isEmpty { fixedLineHeights = [] }
             textInputView.isEditableForSystemTextReplacement = isEditable
             if !isEditable { stopWritingTools() }
             if isEditable != oldValue && !isEditable && isEditing {
@@ -430,6 +431,22 @@ open class TextView: UIScrollView {
             textInputView.showLineNumbers = newValue
         }
     }
+    /// Exact heights for the logical lines of a read-only document, in order.
+    /// Supply one positive finite height per line, including a trailing empty line.
+    /// Extra height follows the text. Recalculate after layout changes to avoid
+    /// overlapping text. Assign an empty array to resume automatic measurement.
+    /// Replacing the document or enabling editing also restores automatic sizing.
+    public var fixedLineHeights: [CGFloat] {
+        get { textInputView.fixedLineHeights }
+        set {
+            guard !isEditable || newValue.isEmpty else {
+                return
+            }
+            textInputView.fixedLineHeights = newValue
+            contentSize = preferredContentSize
+        }
+    }
+
     /// Frames of visible logical lines from the latest layout, keyed by zero-based line index.
     /// In the text view's coordinate system, each frame spans the viewport width, including
     /// the gutter, and the full laid-out height of the line, including wrapped fragments.

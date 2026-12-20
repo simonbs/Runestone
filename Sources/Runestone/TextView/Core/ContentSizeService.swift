@@ -133,6 +133,21 @@ final class ContentSizeService {
         }
     }
 
+    private(set) var fixedLineHeights: [CGFloat] = []
+
+    func setFixedLineHeights(_ heights: [CGFloat]) {
+        guard heights != fixedLineHeights else {
+            return
+        }
+        fixedLineHeights = heights
+        let iterator = lineManager.createLineIterator()
+        while let line = iterator.next() {
+            let height = heights.isEmpty ? lineManager.estimatedLineHeight : heights[line.index]
+            _ = lineManager.setHeight(of: line, to: height)
+        }
+        _totalLinesHeight = nil
+    }
+
     func setSize(of line: DocumentLineNode, to newSize: CGSize) {
         let lineWidth = newSize.width
         if lineWidths[line.id] != lineWidth {
@@ -146,6 +161,9 @@ final class ContentSizeService {
             } else if !isLineWrappingEnabled {
                 _longestLineWidth = nil
             }
+        }
+        guard fixedLineHeights.isEmpty else {
+            return
         }
         let didUpdateHeight = lineManager.setHeight(of: line, to: newSize.height)
         if didUpdateHeight {
