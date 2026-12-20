@@ -217,6 +217,30 @@ final class ViewportNavigationTests: XCTestCase {
         }
     }
 
+    func testReadOnlyLineSelectionIsVisibleWithoutFocusAndClears() throws {
+        let view = try makeTextView()
+        let input = try textInput(in: view)
+        view.isEditable = false
+        view.text = "one\n\nthree"
+        view.lineSelectionDisplayType = .line
+        view.selectedRange = NSRange(location: 4, length: 0)
+        settleLayout(view, input: input)
+        let background = try XCTUnwrap(input.subviews.first { $0.backgroundColor == view.theme.selectedLineBackgroundColor })
+        XCTAssertFalse(background.isHidden)
+        XCTAssertFalse(background.frame.isEmpty)
+        let emptyLineHeight = background.frame.height
+        view.selectedRange = NSRange(location: 0, length: 6)
+        settleLayout(view, input: input)
+        XCTAssertGreaterThan(background.frame.height, emptyLineHeight)
+        XCTAssertFalse(background.isHidden)
+        view.isEditable = true
+        XCTAssertTrue(background.isHidden)
+        view.isEditable = false
+        view.selectedTextRange = nil
+        settleLayout(view, input: input)
+        XCTAssertTrue(background.isHidden)
+    }
+
     private func makeTextView(isLineWrappingEnabled: Bool = true) throws -> TextView {
         let view = TextView(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
         view.contentInsetAdjustmentBehavior = .never

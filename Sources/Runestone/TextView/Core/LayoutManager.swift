@@ -187,6 +187,14 @@ final class LayoutManager {
             }
         }
     }
+    var isEditable = true {
+        didSet {
+            if isEditable != oldValue {
+                updateShownViews()
+                updateLineNumberColors()
+            }
+        }
+    }
     var isEditing = false {
         didSet {
             if isEditing != oldValue {
@@ -806,14 +814,14 @@ extension LayoutManager {
             if isSelectionVisible {
                 let lineNumberFrame = lineNumberView.frame
                 let isInSelection = lineNumberFrame.midY >= selectionFrame.minY && lineNumberFrame.midY <= selectionFrame.maxY
-                lineNumberView.textColor = isInSelection && isEditing ? theme.selectedLinesLineNumberColor : theme.lineNumberColor
+                lineNumberView.textColor = isInSelection ? theme.selectedLinesLineNumberColor : theme.lineNumberColor
             } else {
                 lineNumberView.textColor = theme.lineNumberColor
             }
         }
         for button in foldingButtonReuseQueue.visibleViews.values {
             let y = button.frame.minY + button.chevronSize.height / 2
-            let isInSelection = isSelectionVisible && isEditing && selectionFrame.minY <= y && y <= selectionFrame.maxY
+            let isInSelection = isSelectionVisible && selectionFrame.minY <= y && y <= selectionFrame.maxY
             button.tintColor = isInSelection ? theme.selectedLinesLineNumberColor : theme.lineNumberColor
         }
     }
@@ -853,11 +861,11 @@ extension LayoutManager {
     }
 
     private func updateShownViews() {
-        let selectedLength = selectedRange?.length ?? 0
+        let visible = lineSelectionDisplayType.shouldShowLineSelection && selectedRange != nil && (isEditing || !isEditable)
         gutterBackgroundView.isHidden = !showLineNumbers && !isCodeFoldingEnabled
         lineNumbersContainerView.isHidden = !showLineNumbers
-        gutterSelectionBackgroundView.isHidden = !lineSelectionDisplayType.shouldShowLineSelection || !showLineNumbers || !isEditing
-        lineSelectionBackgroundView.isHidden = !lineSelectionDisplayType.shouldShowLineSelection || !isEditing || selectedLength > 0
+        gutterSelectionBackgroundView.isHidden = !visible || !showLineNumbers
+        lineSelectionBackgroundView.isHidden = !visible || (isEditable && (selectedRange?.length ?? 0) > 0)
     }
 }
 

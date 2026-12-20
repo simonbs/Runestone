@@ -430,7 +430,8 @@ open class TextView: UIScrollView {
             textInputView.showLineNumbers = newValue
         }
     }
-    /// Enable to show highlight the selected lines. The selection is only shown in the gutter when multiple lines are selected.
+    /// Highlight the selected lines. A read-only view can show a selection without keyboard focus.
+    /// While editing, a nonempty selection only highlights the gutter alongside the system selection.
     public var lineSelectionDisplayType: LineSelectionDisplayType {
         get {
             textInputView.lineSelectionDisplayType

@@ -308,7 +308,10 @@ final class TextInputView: UIView, UITextInput {
         WritingToolsExclusions.allowsReplacement(in: range, with: text, in: string, excluding: writingToolsExcludedRanges())
     }
 
-    var isEditableForSystemTextReplacement = true
+    var isEditableForSystemTextReplacement: Bool {
+        get { layoutManager.isEditable }
+        set { layoutManager.isEditable = newValue }
+    }
     var writingToolsController: WritingToolsControlling?
     private(set) var isWritingToolsActive = false
     private(set) var isWritingToolsPresented = false
